@@ -45,7 +45,7 @@ internal static class KeyboardInput
     {
         var press = new List<INPUT>();
 
-        press.AddRange(ReleaseModifiers(IsKeyDown));
+        press.AddRange(ReleaseHeldModifiers());
 
         press.Add(Key(VK_CONTROL, up: false));
         press.Add(Key(virtualKey, up: false));
@@ -65,7 +65,7 @@ internal static class KeyboardInput
     {
         var press = new List<INPUT>();
 
-        press.AddRange(ReleaseModifiers(IsKeyDown));
+        press.AddRange(ReleaseHeldModifiers());
 
         var extended = virtualKey is >= 0x21 and <= 0x28;
         press.Add(Key(virtualKey, up: false, extended));
@@ -100,8 +100,24 @@ internal static class KeyboardInput
             yield return Key(VK_MASK, up: true);
         }
 
+        // Only the ones actually down. A release with no press before it is ignored by classic
+        // programs, but a browser-engine one (the new Outlook) takes a stray Alt release as a tap of
+        // Alt: its ribbon shows its key tips (開始/檢視/說明) and the Ctrl+C that follows lands there.
         foreach (var modifier in new ushort[] { VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN, VK_CONTROL })
-            yield return Key(modifier, up: true);
+            if (isDown(modifier))
+                yield return Key(modifier, up: true);
+    }
+
+    /// <summary>
+    /// <see cref="ReleaseModifiers"/> for the keys held now, with <see cref="StrayReleaseGuard"/>
+    /// armed first for a held Alt or Win, so the user's own release of it that follows is not taken
+    /// as a second, lone tap.
+    /// </summary>
+    private static List<INPUT> ReleaseHeldModifiers()
+    {
+        var guarded = new[] { VK_MENU, VK_LWIN, VK_RWIN }.Where(IsKeyDown).ToArray();
+        StrayReleaseGuard.Arm(guarded);
+        return ReleaseModifiers(IsKeyDown).ToList();
     }
 
     private static bool IsKeyDown(ushort virtualKey) => (GetAsyncKeyState(virtualKey) & 0x8000) != 0;
@@ -138,6 +154,13 @@ internal static class KeyboardInput
     /// </summary>
     public static readonly IntPtr InjectedMarker = new(0x4F544B49); // "OTKI"
 
+    /// <remarks>
+    /// The scan code is filled in as well as the virtual key. A real key press always carries both,
+    /// and applications built on a browser engine — the new Outlook, other WebView2 and Electron
+    /// programs — derive the key's physical code from the scan code; with a zero there, Ctrl+C can
+    /// arrive as a chord the page does not treat as copy, and the selection reads as empty. The
+    /// mask key has no scan code and keeps the zero, which is what it is meant to look like.
+    /// </remarks>
     public static INPUT Key(ushort virtualKey, bool up, bool extended = false) => new()
     {
         type = INPUT_KEYBOARD,
@@ -146,6 +169,7 @@ internal static class KeyboardInput
             ki = new KEYBDINPUT
             {
                 wVk = virtualKey,
+                wScan = (ushort)MapVirtualKey(virtualKey, MAPVK_VK_TO_VSC),
                 dwFlags = (up ? KEYEVENTF_KEYUP : 0) | (extended ? KEYEVENTF_EXTENDEDKEY : 0),
                 dwExtraInfo = InjectedMarker,
             },
@@ -194,6 +218,11 @@ internal static class KeyboardInput
         public uint time;
         public IntPtr dwExtraInfo;
     }
+
+    private const uint MAPVK_VK_TO_VSC = 0;
+
+    [DllImport("user32.dll")]
+    private static extern uint MapVirtualKey(uint code, uint mapType);
 
     [DllImport("user32.dll")]
     private static extern short GetAsyncKeyState(int virtualKey);

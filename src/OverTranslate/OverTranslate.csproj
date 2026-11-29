@@ -33,7 +33,7 @@
     <AssemblyTitle>TextTack</AssemblyTitle>
     <AssemblyName>TextTack</AssemblyName>
     <RootNamespace>OverTranslate</RootNamespace>
-    <Version>2.0.0</Version>
+    <Version>2.0.1</Version>
     <!-- 本機檢測 (Services/LocalDiagnostics): extra logging for chasing problems on the developer's
          own machine. On for every source build; tools/release/build-release.ps1 builds with
          -p:LocalDiagnostics=false and refuses a package that still carries it. -->

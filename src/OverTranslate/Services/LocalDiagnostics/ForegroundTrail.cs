@@ -131,6 +131,9 @@ internal sealed class ForegroundTrail : IDisposable
         _changes.Add($"+{_clock.ElapsedMilliseconds}ms 前台 → {Describe(hwnd)}");
     }
 
+    /// <summary>The window that has the foreground now, described the way the trail describes windows.</summary>
+    public static string DescribeForeground() => Describe(GetForegroundWindow());
+
     private static string Describe(IntPtr hwnd)
     {
         if (hwnd == IntPtr.Zero) return "（無）";

@@ -32,8 +32,13 @@ internal static class SelectedTextReader
     /// An empty selection produces no clipboard event at all. Keeping this separate from the longer
     /// completion timeout lets that common path open the popup promptly without giving up on a copy
     /// that has already started publishing its formats.
+    ///
+    /// 400 ms rather than the 150 it once was: the new Outlook (and other WebView2 programs) passes
+    /// the copy from the page's process to its own before the clipboard changes, and could miss
+    /// 150 ms, so a real selection read as empty. The cost falls only on a press with nothing
+    /// selected, whose popup now opens that much later.
     /// </remarks>
-    private static readonly TimeSpan CopyStartTimeout = TimeSpan.FromMilliseconds(150);
+    private static readonly TimeSpan CopyStartTimeout = TimeSpan.FromMilliseconds(400);
 
     /// <summary>How long an observed clipboard update may take to publish readable text.</summary>
     private static readonly TimeSpan CopyCompletionTimeout = TimeSpan.FromMilliseconds(320);
@@ -95,6 +100,10 @@ internal static class SelectedTextReader
             return "";
         }
 
+#if LOCAL_DIAGNOSTICS
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var copyResult = "";
+#endif
         try
         {
             await SendCopy();
@@ -110,16 +119,29 @@ internal static class SelectedTextReader
                 () => Task.Delay(PollInterval),
                 maxStartPolls,
                 maxCompletionPolls);
+#if LOCAL_DIAGNOSTICS
+            copyResult = text.Length > 0
+                ? $"拿到 {text.Length} 字"
+                : GetClipboardSequenceNumber() != before ? "剪貼簿變了但沒有文字" : "剪貼簿沒有變化";
+#endif
             return Sanitize(text, maxLength, keepLineBreaks);
         }
         catch (Exception ex)
         {
+#if LOCAL_DIAGNOSTICS
+            copyResult = $"出錯：{ex.GetType().Name}";
+#endif
             Log.Debug(ex, "Reading the selection failed; it is read as empty");
             return "";
         }
         finally
         {
             ClipboardBackup.Restore(snapshot);
+#if LOCAL_DIAGNOSTICS
+            // The text itself is never logged, only its length: it is whatever the user selected.
+            Log.Info($"{LocalDiagnostics.ForegroundTrail.Marker} 取選取文字：{copyResult}，{clock.ElapsedMilliseconds}ms，" +
+                     $"前台 {LocalDiagnostics.ForegroundTrail.DescribeForeground()}");
+#endif
         }
     }
 

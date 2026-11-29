@@ -60,12 +60,45 @@ public class KeyboardInputTests
     }
 
     [Fact]
+    public void Copy_keys_carry_their_scan_codes()
+    {
+        // Browser-engine programs (the new Outlook) read the physical key from the scan code; a
+        // zero there and Ctrl+C is not taken as copy.
+        Assert.NotEqual(0, KeyboardInput.Key(KeyboardInput.VK_CONTROL, up: false).u.ki.wScan);
+        Assert.NotEqual(0, KeyboardInput.Key(KeyboardInput.VK_C, up: false).u.ki.wScan);
+        Assert.NotEqual(0, KeyboardInput.Key(KeyboardInput.VK_V, up: true).u.ki.wScan);
+        Assert.Equal(0, KeyboardInput.Key(KeyboardInput.VK_MASK, up: false).u.ki.wScan);
+    }
+
+    [Fact]
     public void Only_Ctrl_or_Shift_held_sends_no_mask()
     {
         var events = KeyboardInput.ReleaseModifiers(
             vk => vk is KeyboardInput.VK_CONTROL or KeyboardInput.VK_SHIFT).ToList();
 
         Assert.DoesNotContain(events, e => e.u.ki.wVk == KeyboardInput.VK_MASK);
-        Assert.Equal(5, events.Count);
+        Assert.Equal(2, events.Count);
+    }
+
+    [Theory]
+    [InlineData(0xA4)]
+    [InlineData(0xA5)]
+    [InlineData(KeyboardInput.VK_MENU)]
+    public void Either_Alt_key_is_guarded_as_Alt(int reported)
+    {
+        // A low-level hook reports left and right Alt apart; the guard is armed with plain Alt.
+        Assert.Equal(KeyboardInput.VK_MENU, StrayReleaseGuard.Normalize(reported));
+    }
+
+    [Fact]
+    public void A_modifier_that_is_not_down_is_not_released()
+    {
+        // The new Outlook reads a stray Alt release as an Alt tap and opens its ribbon key tips,
+        // and the Ctrl+C sent next goes to the ribbon instead of the selection.
+        var events = KeyboardInput.ReleaseModifiers(vk => vk == KeyboardInput.VK_CONTROL).ToList();
+
+        var only = Assert.Single(events);
+        Assert.Equal(KeyboardInput.VK_CONTROL, only.u.ki.wVk);
+        Assert.Equal(2u, only.u.ki.dwFlags);
     }
 }
