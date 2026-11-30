@@ -112,6 +112,12 @@ public sealed class LongShotSession
     private enum Drive { Off, Hold, Auto }
     private Drive _drive;
     private bool _settling, _turnBackIfLost, _movedPointer, _spaceOnlyStops;
+
+    // Whole notches only: some programs (Excel) drop a turn smaller than a notch rather than add it
+    // up, so a page that never moved under small turns is tried again with whole ones before it is
+    // taken for its end. Kept for the session — it is the program, not the region.
+    private bool _wholeNotches;
+    private const int Notch = 120;
     private long _stepAt, _sentAt, _placedAt;
     private byte[]? _beforeStep, _settlePrev;
     private int _pendingUnits, _lostSteps;
@@ -291,6 +297,9 @@ public sealed class LongShotSession
         if (_ended || _full || _drag is not null || mode == Drive.Off) return;
         if (_drive == Drive.Off)
         {
+            // Before the log line, which names where the turns land: until something is stitched the
+            // frame still takes the mouse for its grips, and every turn sent would go to it.
+            SetFramePassThrough(true);
             _pointerHome = LongShotInput.Cursor;
             _movedPointer = false;
             _settling = _turnBackIfLost = false;
@@ -298,8 +307,8 @@ public sealed class LongShotSession
             _placedAt = _sentAt;
             _unitCarry = 0;
             _pendingUnits = _lostSteps = 0;
-            Log.Info("Long screenshot scrolling by itself ({Mode}), {PxPerSecond} px a second, {PxPerUnit} px a unit",
-                mode, (int)PxPerSecond, _pxPerUnit);
+            Log.Info("Long screenshot scrolling by itself ({Mode}), {PxPerSecond} px a second, {PxPerUnit} px a unit, whole notches {Notches}, wheel goes to {Target}",
+                mode, (int)PxPerSecond, _pxPerUnit, _wholeNotches, DescribeWindowAt(WheelSpot()));
         }
         _drive = mode;
         _timer.Interval = TimeSpan.FromMilliseconds(DriveTickMs);
@@ -317,6 +326,7 @@ public sealed class LongShotSession
         _pendingUnits = 0;
         if (_movedPointer) LongShotInput.Cursor = _pointerHome;
         _movedPointer = false;
+        if (!_frameLocked) SetFramePassThrough(false);
         _idleTicks = 0;
         _timer.Interval = TimeSpan.FromMilliseconds(FastTickMs);
         RenderAuto();
@@ -398,7 +408,18 @@ public sealed class LongShotSession
         _sentAt = now;
         if (_pendingUnits >= ahead)
         {
-            // All of it sent and the page has not moved for a while: its end.
+            // All of it sent and the page has not moved for a while: its end — unless it has never
+            // moved under small turns, which some programs drop; then whole notches are tried first.
+            if (now - _placedAt >= EndMs && !_wholeNotches && _pxPerUnit is null && _drivenUnits == 0)
+            {
+                Log.Info("Long screenshot: the page did not move under {Units} units of small turns; trying whole notches",
+                    _pendingUnits);
+                _wholeNotches = true;
+                _pendingUnits = 0;
+                _unitCarry = 0;
+                _placedAt = now;
+                return;
+            }
             if (now - _placedAt >= EndMs)
             {
                 Log.Info("Long screenshot reached the end of the page, {Width}x{Height}px", _stitcher.Width, _stitcher.Height);
@@ -409,7 +430,7 @@ public sealed class LongShotSession
         }
 
         _unitCarry += PxPerSecond * dt / 1000.0 / ppu;
-        int units = (int)_unitCarry;
+        int units = _wholeNotches ? (int)(_unitCarry / Notch) * Notch : (int)_unitCarry;
         if (units <= 0) return;
         _unitCarry -= units;
         KeepPointerInRegion();
@@ -476,9 +497,39 @@ public sealed class LongShotSession
     /// <summary>A turn goes to the window under the pointer: it is brought over the region when it is not.</summary>
     private void KeepPointerInRegion()
     {
-        if (_region.Contains(LongShotInput.Cursor)) return;
-        LongShotInput.Cursor = new System.Drawing.Point(_region.Left + _region.Width / 2, _region.Top + _region.Height / 2);
+        var spot = WheelSpot();
+        if (spot == LongShotInput.Cursor) return;
+        LongShotInput.Cursor = spot;
         _movedPointer = true;
+    }
+
+    /// <summary>
+    /// Where the pointer should be for a turn to reach the page: where it is when that is over the
+    /// region and not over one of this program's windows (the panel can hang over the region's
+    /// corner), else the first such spot of a few across the region.
+    /// </summary>
+    private System.Drawing.Point WheelSpot()
+    {
+        var cursor = LongShotInput.Cursor;
+        if (_region.Contains(cursor) && !IsOwnWindowAt(cursor)) return cursor;
+
+        int l = _region.Left, t = _region.Top, w = _region.Width, h = _region.Height;
+        System.Drawing.Point[] spots =
+        [
+            new(l + w / 2, t + h / 2), new(l + w / 4, t + h / 2), new(l + w / 4, t + h / 4),
+            new(l + w / 2, t + h / 4), new(l + w * 3 / 4, t + h / 4), new(l + w / 4, t + h * 3 / 4),
+        ];
+        foreach (var spot in spots)
+            if (!IsOwnWindowAt(spot)) return spot;
+        return spots[0];
+    }
+
+    private static bool IsOwnWindowAt(System.Drawing.Point point)
+    {
+        var hwnd = WindowFromPoint(new POINT { X = point.X, Y = point.Y });
+        if (hwnd == IntPtr.Zero) return false;
+        GetWindowThreadProcessId(hwnd, out var pid);
+        return pid == (uint)Environment.ProcessId;
     }
 
     /// <summary>What was learnt of the wheel holds for one region and direction only.</summary>
@@ -881,8 +932,15 @@ public sealed class LongShotSession
         if (_frameLocked) return;
         _frameLocked = true;
         if (_grips is not null) _grips.Visibility = Visibility.Collapsed;
-        if (_frameHwnd != IntPtr.Zero)
-            SetWindowLong(_frameHwnd, GWL_EXSTYLE, GetWindowLong(_frameHwnd, GWL_EXSTYLE) | WS_EX_TRANSPARENT);
+        SetFramePassThrough(true);
+    }
+
+    /// <summary>Whether the frame lets the mouse — clicks and wheel — through to the page under it.</summary>
+    private void SetFramePassThrough(bool through)
+    {
+        if (_frameHwnd == IntPtr.Zero) return;
+        int style = GetWindowLong(_frameHwnd, GWL_EXSTYLE);
+        SetWindowLong(_frameHwnd, GWL_EXSTYLE, through ? style | WS_EX_TRANSPARENT : style & ~WS_EX_TRANSPARENT);
     }
 
     private Window BuildPanel(double scale)
@@ -1044,4 +1102,25 @@ public sealed class LongShotSession
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint vk);
     [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    /// <summary>
+    /// The program and window class under <paramref name="point"/>, for the log: where a sent turn
+    /// lands. No title — in a chat program it names the people in it.
+    /// </summary>
+    private static string DescribeWindowAt(System.Drawing.Point point)
+    {
+        var hwnd = WindowFromPoint(new POINT { X = point.X, Y = point.Y });
+        if (hwnd == IntPtr.Zero) return "nothing";
+        GetWindowThreadProcessId(hwnd, out var pid);
+        string process;
+        try { using var p = System.Diagnostics.Process.GetProcessById((int)pid); process = p.ProcessName; }
+        catch { process = $"pid {pid}"; }
+        var cls = new System.Text.StringBuilder(128);
+        GetClassName(hwnd, cls, cls.Capacity);
+        return $"{process}/{cls}";
+    }
+
+    [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(POINT point);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hWnd, System.Text.StringBuilder name, int max);
 }
