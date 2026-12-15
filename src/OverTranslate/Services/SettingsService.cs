@@ -3,6 +3,7 @@ using System.IO;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using NLog;
 using OverTranslate.Models;
 
@@ -63,6 +64,9 @@ public class SettingsService
     private readonly string _settingsPath;
     private bool _savingEnabled;
 
+    /// <summary>Where the glossaries' entries are: glossaries.json beside the settings — see <see cref="GlossaryStore"/>.</summary>
+    private readonly GlossaryStore _glossaries;
+
     private SettingsService() : this(SettingsPath)
     {
     }
@@ -71,6 +75,8 @@ public class SettingsService
     internal SettingsService(string settingsPath)
     {
         _settingsPath = settingsPath;
+        _glossaries = new GlossaryStore(Path.Combine(
+            Path.GetDirectoryName(Path.GetFullPath(settingsPath)) ?? "", "glossaries.json"));
         Load();
     }
 
@@ -79,12 +85,15 @@ public class SettingsService
         _savingEnabled = false;
         try
         {
+            // Read before the settings: loading them can save them, and a save has to know what the
+            // glossaries file holds so as not to write the empty lists over it.
+            var glossaries = _glossaries.Read();
             Current = Load(_settingsPath, SettingsBackup.CurrentVersion, settings =>
             {
                 Current = settings;
                 _savingEnabled = true;
                 Save();
-            });
+            }, glossaries);
             _savingEnabled = true;
 
             // The copies kept from before each update were written with the keys readable.
@@ -106,12 +115,15 @@ public class SettingsService
     /// <remarks>
     /// The backup comes before every save: once anything is saved, the file it would copy is gone.
     /// </remarks>
-    internal static AppSettings Load(string path, string version, Action<AppSettings> save)
+    /// <param name="glossaries">The glossaries read from their own file, put together with the one in use the settings name.</param>
+    internal static AppSettings Load(string path, string version, Action<AppSettings> save,
+        List<GlossaryList>? glossaries = null)
     {
         var json = ReadSettings(path);
         if (json is null)
         {
             var fresh = new AppSettings { LastRunVersion = version };
+            fresh.Glossary = WithLists(fresh.Glossary, glossaries);
             save(fresh);
             return fresh;
         }
@@ -129,6 +141,7 @@ public class SettingsService
             // Preserve the original in place so it can be repaired and loaded again.
             throw new InvalidDataException("The settings document could not be safely loaded.", ex);
         }
+        settings.Glossary = WithLists(settings.Glossary, glossaries);
         if (settings.LastRunVersion != version)
         {
             // The first start after an update (or after 2.9.0 or earlier, which never wrote a
@@ -235,7 +248,8 @@ public class SettingsService
     {
         foreach (var property in target.GetType().GetProperties())
         {
-            if (!property.CanWrite)
+            // Not written to the file, so not read from it either (GlossarySettings.Lists).
+            if (!property.CanWrite || property.IsDefined(typeof(JsonIgnoreAttribute), inherit: true))
                 continue;
 
             // Absent and explicitly-null both leave the property on its initialiser, which keeps a
@@ -456,6 +470,29 @@ public class SettingsService
         {
             Log.Error(ex, "Failed to save settings to {0}", _settingsPath);
         }
+
+        // Only when the lists were edited: anything else saved leaves the file alone.
+        _glossaries.SaveIfChanged(Current.Glossary.Lists);
+    }
+
+    /// <summary>
+    /// <paramref name="read"/>'s choice of glossary with <paramref name="lists"/> under it, cleaned:
+    /// a choice naming no list is no choice.
+    /// </summary>
+    private static GlossarySettings WithLists(GlossarySettings? read, List<GlossaryList>? lists) =>
+        GlossarySettings.Clean(new GlossarySettings { Lists = lists ?? [], ActiveId = (read?.ActiveId ?? "").Trim() });
+
+    /// <summary>
+    /// How many glossaries there are and how many entries each holds, for a problem report — which
+    /// carries the counts and never the entries.
+    /// </summary>
+    public string DescribeGlossaries() => Describe(Current.Glossary);
+
+    internal static string Describe(GlossarySettings glossary)
+    {
+        var counts = string.Join(",", glossary.Lists.Select(list => list.Entries.Count));
+        var active = glossary.Active is { } list ? list.Entries.Count.ToString() : "none";
+        return $"lists={glossary.Lists.Count} entries=[{counts}] active={active}";
     }
 
     /// <returns>The profile text, or null only when no profile exists yet.</returns>

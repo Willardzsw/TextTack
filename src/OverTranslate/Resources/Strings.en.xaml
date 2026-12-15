@@ -533,6 +533,8 @@ Details: {0}</sys:String>
     <sys:String x:Key="S.Settings.HotkeyUnset">Not set</sys:String>
     <sys:String x:Key="S.Settings.ProviderFollowGlobal">Follow global ({0})</sys:String>
     <sys:String x:Key="S.Settings.HotkeyNeedsModifier">✗ A single key can only be F1–F24, Pause or Scroll Lock — other keys need Ctrl/Alt/Shift</sys:String>
+    <sys:String x:Key="S.Settings.HotkeyCopyRefused">✗ Ctrl+C is copy and cannot be a shortcut — for Ctrl+C+C, hold Ctrl and press C twice quickly</sys:String>
+    <sys:String x:Key="S.Settings.HotkeyPasteRefused">✗ Ctrl+V is paste and cannot be a shortcut</sys:String>
 
     <sys:String x:Key="S.Settings.General">General</sys:String>
     <sys:String x:Key="S.Settings.CaptureHotkey">Capture</sys:String>
@@ -987,5 +989,68 @@ same settings, the same seed usually gives the same output.</sys:String>
     <sys:String x:Key="S.Settings.PinMiddleButton">Middle button</sys:String>
 
     <sys:String x:Key="S.Pin.Edit">Edit / Translate</sys:String>
+
+    <!-- 詞彙表 (ported from upstream #228) -->
+    <sys:String x:Key="S.Settings.ProviderGroupAids">Translation aids</sys:String>
+    <sys:String x:Key="S.Glossary.Title">Glossary</sys:String>
+    <sys:String x:Key="S.Glossary.CardHint">Names and terms are translated as specified, so they stay consistent</sys:String>
+    <sys:String x:Key="S.Glossary.None">None</sys:String>
+    <sys:String x:Key="S.Glossary.ListItem">{0} ({1})</sys:String>
+    <sys:String x:Key="S.Glossary.Manage">Manage</sys:String>
+    <sys:String x:Key="S.Glossary.New">New</sys:String>
+    <sys:String x:Key="S.Glossary.Import">Import</sys:String>
+    <sys:String x:Key="S.Glossary.NoLists">No glossaries yet</sys:String>
+    <sys:String x:Key="S.Glossary.InUse">In use</sys:String>
+    <sys:String x:Key="S.Glossary.Count">{0} entries</sys:String>
+    <sys:String x:Key="S.Glossary.Name">Name</sys:String>
+    <sys:String x:Key="S.Glossary.Search">Search source or translation</sys:String>
+    <sys:String x:Key="S.Glossary.PasteMany">Bulk add</sys:String>
+    <sys:String x:Key="S.Glossary.Export">Export</sys:String>
+    <sys:String x:Key="S.Glossary.Delete">Delete glossary</sys:String>
+    <sys:String x:Key="S.Glossary.PasteHelp">One entry per line, source and translation separated by “=”. Rows copied from Excel or another table can also be pasted directly.</sys:String>
+    <sys:String x:Key="S.Glossary.PasteLine">Line</sys:String>
+    <sys:String x:Key="S.Glossary.Source">Source</sys:String>
+    <sys:String x:Key="S.Glossary.Target">Translation</sys:String>
+    <sys:String x:Key="S.Glossary.PasteAdd">Add</sys:String>
+    <sys:String x:Key="S.Glossary.Applies">This glossary applies only when the target language is {0}.</sys:String>
+    <sys:String x:Key="S.Glossary.TargetLanguage">Translation language</sys:String>
+    <sys:String x:Key="S.Glossary.Empty">No entries yet</sys:String>
+    <sys:String x:Key="S.Glossary.DeleteEntry">Delete entry</sys:String>
+    <sys:String x:Key="S.Glossary.DeleteTitle">Delete glossary</sys:String>
+    <sys:String x:Key="S.Glossary.DeleteConfirm">Delete the glossary “{0}”?</sys:String>
+    <sys:String x:Key="S.Glossary.DeleteAction">Delete</sys:String>
+    <sys:String x:Key="S.Glossary.Unnamed">Untitled</sys:String>
+    <sys:String x:Key="S.Glossary.DefaultName">New glossary</sys:String>
+    <sys:String x:Key="S.Glossary.EntryCount">{0} / {1} entries</sys:String>
+    <sys:String x:Key="S.Glossary.Example">e.g. {0}</sys:String>
+    <sys:String x:Key="S.Glossary.ImportFilter">Glossary (*.tsv;*.csv;*.txt)|*.tsv;*.csv;*.txt|All files (*.*)|*.*</sys:String>
+    <sys:String x:Key="S.Glossary.ImportFailed">Couldn’t read “{0}”.</sys:String>
+    <sys:String x:Key="S.Glossary.ImportNothing">“{0}” has no entries to add.</sys:String>
+    <sys:String x:Key="S.Glossary.Imported">Imported “{0}”: {1} entries.</sys:String>
+    <sys:String x:Key="S.Glossary.ExportFilter">Glossary (*.tsv)|*.tsv</sys:String>
+    <sys:String x:Key="S.Glossary.Exported">Exported “{0}”.</sys:String>
+    <sys:String x:Key="S.Glossary.ExportFailed">Couldn’t write “{0}”.</sys:String>
+    <sys:String x:Key="S.Glossary.ProblemNoSeparator">Invalid format: no “=”</sys:String>
+    <sys:String x:Key="S.Glossary.ProblemEmpty">Invalid format: source or translation is empty</sys:String>
+    <sys:String x:Key="S.Glossary.ProblemTooLong">Invalid format: longer than 40 characters</sys:String>
+    <sys:String x:Key="S.Glossary.Replaces">replaces “{0}”</sys:String>
+    <sys:String x:Key="S.Glossary.PasteCount">{0} can be added</sys:String>
+    <sys:String x:Key="S.Glossary.PasteSeparator" xml:space="preserve">; </sys:String>
+    <sys:String x:Key="S.Glossary.PasteBad">{0} lines can’t be read</sys:String>
+    <sys:String x:Key="S.Glossary.EmptyHint">Type above and press Enter to add, or use Bulk add.</sys:String>
+    <sys:String x:Key="S.Glossary.NoMatch">No entries match “{0}”</sys:String>
+    <sys:String x:Key="S.Glossary.MatchCount">{0} matching</sys:String>
+    <sys:String x:Key="S.Glossary.AddEntry">Add</sys:String>
+    <sys:String x:Key="S.Glossary.Updated">Updated “{0}”</sys:String>
+    <sys:String x:Key="S.Glossary.Added">Added {0} entries</sys:String>
+    <sys:String x:Key="S.Glossary.Full">The {0}-entry limit has been reached</sys:String>
+    <sys:String x:Key="S.Glossary.BatchTarget">Adding to “{0}”</sys:String>
+    <sys:String x:Key="S.Glossary.BatchPreviewEmpty">Type or paste to preview here.</sys:String>
+    <sys:String x:Key="S.Glossary.NewGlossary">New glossary</sys:String>
+    <sys:String x:Key="S.Glossary.DeleteNamed">Delete “{0}”</sys:String>
+    <sys:String x:Key="S.Glossary.BatchConfirmTitle">Some lines have an invalid format</sys:String>
+    <sys:String x:Key="S.Glossary.BatchConfirmBody">{0} lines with an invalid format will be skipped. The other {1} entries will be added to the glossary.</sys:String>
+    <sys:String x:Key="S.Glossary.BatchConfirmBack">Go back</sys:String>
+    <sys:String x:Key="S.Glossary.Scope">Currently applied only by the AI services (OpenAI-compatible, DeepSeek, Cloud); the other translation services do not use it.</sys:String>
 
 </ResourceDictionary>

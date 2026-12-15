@@ -208,6 +208,62 @@
          not Tencent's, which is a wordmark with no symbol to set in a square.
          Yandex is transcribed from the SVG Yandex's own services page serves (yandex/translate_new.svg
          there), its dark half drawn over a red one as that file does. -->
+    <!-- The destructive confirm button (詞彙表 delete), from upstream SharedStyles. -->
+    <Style x:Key="DangerButton" TargetType="Button">
+        <Setter Property="FontFamily"      Value="{DynamicResource AppFont}"/>
+        <Setter Property="FontSize"        Value="{StaticResource AppFontSize}"/>
+        <Setter Property="Foreground"      Value="#FFFFFFFF"/>
+        <Setter Property="Background"      Value="{DynamicResource AppError}"/>
+        <Setter Property="BorderThickness" Value="0"/>
+        <Setter Property="Padding"         Value="16,0"/>
+        <Setter Property="Height"          Value="34"/>
+        <Setter Property="Cursor"          Value="Hand"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Border x:Name="Root"
+                            Background="{TemplateBinding Background}"
+                            CornerRadius="6"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center"
+                                          VerticalAlignment="Center"/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <!-- Lifted and dropped by opacity rather than by two more brushes:
+                             AppError is one colour per theme, and hover and pressed states
+                             defined here would be a third and a fourth to keep in step. -->
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Root" Property="Opacity" Value="0.85"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter TargetName="Root" Property="Opacity" Value="0.7"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <!-- 詞彙表 (upstream #228): a gradient tile with an open book on it in white, drawn as solid
+         shapes rather than a font glyph (Windows 10's Segoe MDL2 Assets lacks some). -->
+    <DrawingImage x:Key="GlossaryMarkImage">
+        <DrawingImage.Drawing>
+            <DrawingGroup>
+                <GeometryDrawing>
+                    <GeometryDrawing.Brush>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                            <GradientStop Color="#4FC3FF" Offset="0"/>
+                            <GradientStop Color="#7B61FF" Offset="1"/>
+                        </LinearGradientBrush>
+                    </GeometryDrawing.Brush>
+                    <GeometryDrawing.Geometry>
+                        <RectangleGeometry Rect="0,0,24,24" RadiusX="5.5" RadiusY="5.5"/>
+                    </GeometryDrawing.Geometry>
+                </GeometryDrawing>
+                <GeometryDrawing Brush="White"
+                                 Geometry="M5,7.3 C6.9,6.5 9.3,6.5 11.2,7.5 V17.5 C9.3,16.6 6.9,16.6 5,17.3 Z M19,7.3 C17.1,6.5 14.7,6.5 12.8,7.5 V17.5 C14.7,16.6 17.1,16.6 19,17.3 Z"/>
+            </DrawingGroup>
+        </DrawingImage.Drawing>
+    </DrawingImage>
     <DrawingImage x:Key="GoogleMarkImage">
         <DrawingImage.Drawing>
             <DrawingGroup>

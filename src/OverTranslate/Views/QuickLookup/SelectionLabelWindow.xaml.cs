@@ -335,7 +335,7 @@ public partial class SelectionLabelWindow : Window
         if (_translation.Length == 0) return;
         try
         {
-            Clipboard.SetText(_translation);
+            ClipboardWriter.SetText(_translation);
         }
         catch (Exception ex)
         {

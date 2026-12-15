@@ -537,6 +537,8 @@
     <sys:String x:Key="S.Settings.HotkeyUnset">설정 안 됨</sys:String>
     <sys:String x:Key="S.Settings.ProviderFollowGlobal">전체 설정 따르기({0})</sys:String>
     <sys:String x:Key="S.Settings.HotkeyNeedsModifier">✗ 단독으로 쓸 수 있는 키는 F1–F24, Pause, Scroll Lock뿐입니다. 다른 키는 Ctrl／Alt／Shift와 함께 사용하세요</sys:String>
+    <sys:String x:Key="S.Settings.HotkeyCopyRefused">✗ Ctrl+C는 복사이므로 지정할 수 없습니다. Ctrl+C+C는 Ctrl을 누른 채 C를 빠르게 두 번 누르세요</sys:String>
+    <sys:String x:Key="S.Settings.HotkeyPasteRefused">✗ Ctrl+V는 붙여넣기이므로 지정할 수 없습니다</sys:String>
 
     <sys:String x:Key="S.Settings.General">일반</sys:String>
     <sys:String x:Key="S.Settings.CaptureHotkey">캡처 번역</sys:String>
@@ -989,5 +991,68 @@
     <sys:String x:Key="S.Settings.PinMiddleButton">가운데 버튼</sys:String>
 
     <sys:String x:Key="S.Pin.Edit">편집 / 번역</sys:String>
+
+    <!-- 詞彙表 (ported from upstream #228) -->
+    <sys:String x:Key="S.Settings.ProviderGroupAids">번역 보조</sys:String>
+    <sys:String x:Key="S.Glossary.Title">용어집</sys:String>
+    <sys:String x:Key="S.Glossary.CardHint">지정한 번역어를 우선 사용해 고유명사 번역을 일관되게 유지합니다</sys:String>
+    <sys:String x:Key="S.Glossary.None">사용 안 함</sys:String>
+    <sys:String x:Key="S.Glossary.ListItem">{0} ({1})</sys:String>
+    <sys:String x:Key="S.Glossary.Manage">관리</sys:String>
+    <sys:String x:Key="S.Glossary.New">새로 만들기</sys:String>
+    <sys:String x:Key="S.Glossary.Import">가져오기</sys:String>
+    <sys:String x:Key="S.Glossary.NoLists">용어집이 없습니다</sys:String>
+    <sys:String x:Key="S.Glossary.InUse">사용 중</sys:String>
+    <sys:String x:Key="S.Glossary.Count">{0}개</sys:String>
+    <sys:String x:Key="S.Glossary.Name">이름</sys:String>
+    <sys:String x:Key="S.Glossary.Search">원문 또는 번역문 검색</sys:String>
+    <sys:String x:Key="S.Glossary.PasteMany">일괄 입력</sys:String>
+    <sys:String x:Key="S.Glossary.Export">내보내기</sys:String>
+    <sys:String x:Key="S.Glossary.Delete">용어집 삭제</sys:String>
+    <sys:String x:Key="S.Glossary.PasteHelp">한 줄에 하나씩, 원문과 번역문을 '='로 구분합니다. Excel 등의 표에서 복사해 바로 붙여넣을 수도 있습니다.</sys:String>
+    <sys:String x:Key="S.Glossary.PasteLine">줄</sys:String>
+    <sys:String x:Key="S.Glossary.Source">원문</sys:String>
+    <sys:String x:Key="S.Glossary.Target">번역문</sys:String>
+    <sys:String x:Key="S.Glossary.PasteAdd">추가</sys:String>
+    <sys:String x:Key="S.Glossary.Applies">이 용어집은 대상 언어가 '{0}'일 때만 적용됩니다.</sys:String>
+    <sys:String x:Key="S.Glossary.TargetLanguage">번역문 언어</sys:String>
+    <sys:String x:Key="S.Glossary.Empty">항목이 없습니다</sys:String>
+    <sys:String x:Key="S.Glossary.DeleteEntry">항목 삭제</sys:String>
+    <sys:String x:Key="S.Glossary.DeleteTitle">용어집 삭제</sys:String>
+    <sys:String x:Key="S.Glossary.DeleteConfirm">'{0}' 용어집을 삭제할까요?</sys:String>
+    <sys:String x:Key="S.Glossary.DeleteAction">삭제</sys:String>
+    <sys:String x:Key="S.Glossary.Unnamed">제목 없음</sys:String>
+    <sys:String x:Key="S.Glossary.DefaultName">새 용어집</sys:String>
+    <sys:String x:Key="S.Glossary.EntryCount">{0} / {1}개</sys:String>
+    <sys:String x:Key="S.Glossary.Example">예: {0}</sys:String>
+    <sys:String x:Key="S.Glossary.ImportFilter">용어집 (*.tsv;*.csv;*.txt)|*.tsv;*.csv;*.txt|모든 파일 (*.*)|*.*</sys:String>
+    <sys:String x:Key="S.Glossary.ImportFailed">'{0}'을(를) 읽을 수 없습니다.</sys:String>
+    <sys:String x:Key="S.Glossary.ImportNothing">'{0}'에 추가할 항목이 없습니다.</sys:String>
+    <sys:String x:Key="S.Glossary.Imported">'{0}'을(를) 가져왔습니다: {1}개.</sys:String>
+    <sys:String x:Key="S.Glossary.ExportFilter">용어집 (*.tsv)|*.tsv</sys:String>
+    <sys:String x:Key="S.Glossary.Exported">'{0}'을(를) 내보냈습니다.</sys:String>
+    <sys:String x:Key="S.Glossary.ExportFailed">'{0}'에 쓸 수 없습니다.</sys:String>
+    <sys:String x:Key="S.Glossary.ProblemNoSeparator">형식 오류: '='가 없음</sys:String>
+    <sys:String x:Key="S.Glossary.ProblemEmpty">형식 오류: 원문 또는 번역문이 비어 있음</sys:String>
+    <sys:String x:Key="S.Glossary.ProblemTooLong">형식 오류: 40자 초과</sys:String>
+    <sys:String x:Key="S.Glossary.Replaces">'{0}' 대체</sys:String>
+    <sys:String x:Key="S.Glossary.PasteCount">{0}개 추가 가능</sys:String>
+    <sys:String x:Key="S.Glossary.PasteSeparator" xml:space="preserve">, </sys:String>
+    <sys:String x:Key="S.Glossary.PasteBad">{0}줄은 읽을 수 없음</sys:String>
+    <sys:String x:Key="S.Glossary.EmptyHint">위에 입력하고 Enter 키를 눌러 추가하거나 '일괄 입력'을 사용합니다.</sys:String>
+    <sys:String x:Key="S.Glossary.NoMatch">'{0}'과(와) 일치하는 항목이 없습니다</sys:String>
+    <sys:String x:Key="S.Glossary.MatchCount">{0}개 일치</sys:String>
+    <sys:String x:Key="S.Glossary.AddEntry">추가</sys:String>
+    <sys:String x:Key="S.Glossary.Updated">'{0}'을(를) 업데이트했습니다</sys:String>
+    <sys:String x:Key="S.Glossary.Added">{0}개를 추가했습니다</sys:String>
+    <sys:String x:Key="S.Glossary.Full">최대 {0}개에 도달했습니다</sys:String>
+    <sys:String x:Key="S.Glossary.BatchTarget">'{0}'에 추가</sys:String>
+    <sys:String x:Key="S.Glossary.BatchPreviewEmpty">입력하거나 붙여넣으면 여기에 미리 보기가 표시됩니다.</sys:String>
+    <sys:String x:Key="S.Glossary.NewGlossary">새 용어집</sys:String>
+    <sys:String x:Key="S.Glossary.DeleteNamed">'{0}' 삭제</sys:String>
+    <sys:String x:Key="S.Glossary.BatchConfirmTitle">일부 형식이 올바르지 않음</sys:String>
+    <sys:String x:Key="S.Glossary.BatchConfirmBody">형식이 올바르지 않은 {0}줄은 건너뛰고, 나머지 {1}개를 용어집에 추가합니다.</sys:String>
+    <sys:String x:Key="S.Glossary.BatchConfirmBack">돌아가서 수정</sys:String>
+    <sys:String x:Key="S.Glossary.Scope">현재 AI 번역(OpenAI 호환, DeepSeek, 클라우드 번역)에서만 적용되며 다른 번역 서비스에는 적용되지 않습니다.</sys:String>
 
 </ResourceDictionary>

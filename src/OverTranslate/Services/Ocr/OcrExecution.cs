@@ -89,25 +89,44 @@ internal static class OcrExecution
         }
     }
 
+    /// <summary>
+    /// The three models one at a time, which is all <c>InitModels</c> does, so that the detector can
+    /// be created without the CPU memory arena.
+    /// </summary>
+    /// <remarks>
+    /// Ported from upstream #437 (99bc70f7). The arena keeps every buffer a pass asked for and hands
+    /// it to the next pass instead of back to the system, so it settles at what the largest image
+    /// read so far needed and stays there for as long as the model is loaded. The detector sees the
+    /// whole image at close to native size, so its arena is where nearly all of it went (upstream
+    /// measured about 500 MB after four 1600×1200 pages). Only the detector: it runs once per pass;
+    /// the classifier and recogniser run once per line and were 7% slower without theirs.
+    /// A session copies its options when it is created, so the flag is switched back afterwards.
+    /// </remarks>
     internal static void Initialize(RapidOcr engine, RapidOcrModelSet models, SessionOptions options)
     {
-        if (ProfilePrefix is not { } prefix)
-        {
-            engine.InitModels(models, options);
-            return;
-        }
+        var prefix = ProfilePrefix;
         // Every session needs its own file: ORT timestamps have one-second resolution. Reusing
         // the same options' prefix across det/cls/rec otherwise overwrites profiles or locks files.
         void Profile(string role)
         {
+            if (prefix is null) return;
             options.EnableProfiling = false;
             options.ProfileOutputPathPrefix = prefix + "-" + role + "-" + Guid.NewGuid().ToString("N");
             options.EnableProfiling = true;
         }
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
         Profile("det");
-        ((TextDetector)typeof(RapidOcr).GetField("_textDetector", flags)!.GetValue(engine)!)
-            .InitModel(models.DetModelPath, models.DetMean, models.DetStd, options);
+        bool arena = options.EnableCpuMemArena;
+        options.EnableCpuMemArena = false;
+        try
+        {
+            ((TextDetector)typeof(RapidOcr).GetField("_textDetector", flags)!.GetValue(engine)!)
+                .InitModel(models.DetModelPath, models.DetMean, models.DetStd, options);
+        }
+        finally
+        {
+            options.EnableCpuMemArena = arena;
+        }
         Profile("cls");
         ((TextClassifier)typeof(RapidOcr).GetField("_textClassifier", flags)!.GetValue(engine)!)
             .InitModel(models.ClsModelPath, options);

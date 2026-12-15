@@ -2522,6 +2522,83 @@
                                 </StackPanel>
                             </StackPanel>
                         </Grid>
+                        <!-- 翻譯輔助: the glossary (upstream #228), parted from the services above by a rule and
+                             a heading of its own, so a feature does not read as one more service. Which
+                             services it works for is in the tooltip on the info glyph beside its name. -->
+                        <Border BorderBrush="{DynamicResource AppSubtleBorder}"
+                                BorderThickness="0,1,0,0"
+                                Margin="0,18,0,0"
+                                Padding="0,14,0,0">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Style="{StaticResource ProviderGroupRule}" Background="Transparent"/>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="{DynamicResource S.Settings.ProviderGroupAids}"
+                                               Style="{StaticResource ProviderGroupTitle}"/>
+                                    <Border x:Name="GlossaryRow"
+                                            Margin="0,4,0,0" MinHeight="62" Padding="14,10" CornerRadius="8" BorderThickness="1"
+                                            Background="{DynamicResource AppSurfaceBg}" BorderBrush="{DynamicResource AppSubtleBorder}"
+                                            SnapsToDevicePixels="True"
+                                            AutomationProperties.AutomationId="GlossaryRow">
+                                        <DockPanel>
+                                            <Button DockPanel.Dock="Right"
+                                                    x:Name="GlossaryManageBtn"
+                                                    Content="{DynamicResource S.Glossary.Manage}"
+                                                    Style="{StaticResource FlatButton}"
+                                                    Height="30" MinWidth="96" Margin="10,0,0,0"
+                                                    VerticalAlignment="Center" Cursor="Hand"
+                                                    AutomationProperties.AutomationId="GlossaryManageBtn"
+                                                    Click="GlossaryManageBtn_Click"/>
+                                            <ComboBox DockPanel.Dock="Right"
+                                                      x:Name="GlossaryPicker"
+                                                      Style="{StaticResource ModernComboBox}"
+                                                      Width="200" Height="30" Margin="14,0,0,0"
+                                                      VerticalAlignment="Center"
+                                                      DisplayMemberPath="Display" SelectedValuePath="Id"
+                                                      AutomationProperties.Name="{DynamicResource S.Glossary.Title}"
+                                                      AutomationProperties.HelpText="{DynamicResource S.Glossary.Scope}"
+                                                      AutomationProperties.AutomationId="GlossaryPicker"
+                                                      SelectionChanged="GlossaryPicker_SelectionChanged"/>
+                                            <Grid DockPanel.Dock="Left" Width="32" Height="32" Margin="0,0,14,0" VerticalAlignment="Center">
+                                                <Image Source="{StaticResource GlossaryMarkImage}" Width="28" Height="28"/>
+                                            </Grid>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <TextBlock Text="{DynamicResource S.Glossary.Title}"
+                                                               Style="{StaticResource ChoiceTileTitle}" FontSize="15"/>
+                                                    <TextBlock Text="&#xE946;"
+                                                               FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                                               FontSize="14"
+                                                               Foreground="{DynamicResource AppTextSecondary}"
+                                                               Background="Transparent"
+                                                               Padding="4,2"
+                                                               Margin="4,-2,0,-2"
+                                                               VerticalAlignment="Center"
+                                                               Cursor="Help"
+                                                               ToolTipService.InitialShowDelay="200"
+                                                               ToolTipService.ShowDuration="30000"
+                                                               AutomationProperties.HelpText="{DynamicResource S.Glossary.Scope}"
+                                                               AutomationProperties.AutomationId="GlossaryScopeInfo">
+                                                        <TextBlock.ToolTip>
+                                                            <ToolTip>
+                                                                <TextBlock Text="{DynamicResource S.Glossary.Scope}"
+                                                                           MaxWidth="420" TextWrapping="Wrap" LineHeight="18"/>
+                                                            </ToolTip>
+                                                        </TextBlock.ToolTip>
+                                                    </TextBlock>
+                                                </StackPanel>
+                                                <TextBlock Text="{DynamicResource S.Glossary.CardHint}"
+                                                           Style="{StaticResource FieldHint}" FontSize="12"
+                                                           Margin="0,2,0,0" TextWrapping="Wrap"/>
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </Border>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
                                             </StackPanel>
                         </Border>
                     </StackPanel>

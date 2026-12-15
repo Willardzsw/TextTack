@@ -710,7 +710,7 @@ public sealed class LongShotSession
             switch (ending)
             {
                 case Ending.Copy:
-                    System.Windows.Clipboard.SetImage(picture);
+                    ClipboardWriter.SetImage(picture);
                     if (SettingsService.Instance.Current.SaveScreenshotToDisk)
                         ScreenshotSaveService.Save(picture, SettingsService.Instance.Current.ScreenshotSavePath);
                     break;

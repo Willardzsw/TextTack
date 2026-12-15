@@ -1,4 +1,3 @@
-using System.IO;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -19,23 +18,11 @@ internal static class ClipboardImage
     /// </remarks>
     public static void Set(BitmapSource image, bool hasTransparency)
     {
+        // Written directly rather than through WPF's clipboard: see ClipboardWriter for why.
         if (!hasTransparency)
-        {
-            System.Windows.Clipboard.SetImage(image);
-            return;
-        }
-
-        var data = new System.Windows.DataObject();
-        data.SetImage(OnWhite(image));
-
-        var png = new MemoryStream();
-        var encoder = new PngBitmapEncoder();
-        encoder.Frames.Add(BitmapFrame.Create(image));
-        encoder.Save(png);
-        png.Position = 0;
-        data.SetData("PNG", png, autoConvert: false);
-
-        System.Windows.Clipboard.SetDataObject(data, copy: true);
+            ClipboardWriter.SetImage(image);
+        else
+            ClipboardWriter.SetImage(OnWhite(image), image);
     }
 
     private static BitmapSource OnWhite(BitmapSource image)

@@ -757,7 +757,7 @@ public sealed class PinWindow : Window
     {
         try
         {
-            System.Windows.Clipboard.SetImage(_image);
+            ClipboardWriter.SetImage(_image);
             ShowBadge(LocalizationService.Get("S.Main.CopiedTitle"));
         }
         catch (Exception ex)

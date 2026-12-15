@@ -312,14 +312,14 @@ public partial class MainWindow : Window
                 continue;
             }
 
-            // Reachable only through a hand-edited settings.json — the settings page refuses to
-            // record it — and refused here for the reason it is refused there: a bare typing key
-            // registered globally stops working in every other application.
-            if (!HotkeyBindings.IsBindable(binding.Trigger))
+            // Reachable through a hand-edited settings.json or one an older version wrote — the
+            // settings page refuses to record it — and refused here for the reason it is refused
+            // there: a bare typing key, or the Ctrl+C / Ctrl+V this application sends itself.
+            if (binding.Refused)
             {
                 Log.Warn(
-                    "Hotkey {Action} not registered: {Display} is a single key that cannot be claimed globally",
-                    binding.Action, binding.Trigger.VirtualKey);
+                    "Hotkey {Action} treated as not set: the stored trigger (modifiers {Modifiers}, key {VirtualKey}) cannot be bound",
+                    binding.Action, binding.Trigger.Modifiers, binding.Trigger.VirtualKey);
                 continue;
             }
 
@@ -1843,7 +1843,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        System.Windows.Clipboard.SetText(payload);
+        ClipboardWriter.SetText(payload);
 
         // 複製文字 / 複製譯文後自動關閉: the copy is what was asked for, and the notice would only
         // flash on a toolbar about to go — as 截圖後自動關閉 does. Reached only once the text is on

@@ -557,7 +557,7 @@ public sealed class StickyNoteWindow : Window
 
     private void CopyText()
     {
-        try { Clipboard.SetText(Data.Text); }
+        try { ClipboardWriter.SetText(Data.Text); }
         catch (Exception) { /* clipboard busy */ }
     }
 

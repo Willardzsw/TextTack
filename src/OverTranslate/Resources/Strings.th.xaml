@@ -528,6 +528,8 @@
     <sys:String x:Key="S.Settings.HotkeyUnset">ยังไม่ได้ตั้ง</sys:String>
     <sys:String x:Key="S.Settings.ProviderFollowGlobal">ตามการตั้งค่าหลัก ({0})</sys:String>
     <sys:String x:Key="S.Settings.HotkeyNeedsModifier">✗ ปุ่มเดียวใช้ได้เฉพาะ F1–F24, Pause หรือ Scroll Lock — ปุ่มอื่นต้องใช้ร่วมกับ Ctrl/Alt/Shift</sys:String>
+    <sys:String x:Key="S.Settings.HotkeyCopyRefused">✗ Ctrl+C คือคัดลอก ตั้งเป็นปุ่มลัดไม่ได้ สำหรับ Ctrl+C+C ให้กด Ctrl ค้างไว้แล้วกด C สองครั้งเร็ว ๆ</sys:String>
+    <sys:String x:Key="S.Settings.HotkeyPasteRefused">✗ Ctrl+V คือวาง ตั้งเป็นปุ่มลัดไม่ได้</sys:String>
 
     <sys:String x:Key="S.Settings.General">ทั่วไป</sys:String>
     <sys:String x:Key="S.Settings.CaptureHotkey">แปลภาพหน้าจอ</sys:String>
@@ -982,5 +984,68 @@
     <sys:String x:Key="S.Settings.PinMiddleButton">ปุ่มกลาง</sys:String>
 
     <sys:String x:Key="S.Pin.Edit">แก้ไข / แปล</sys:String>
+
+    <!-- 詞彙表 (ported from upstream #228) -->
+    <sys:String x:Key="S.Settings.ProviderGroupAids">ตัวช่วยการแปล</sys:String>
+    <sys:String x:Key="S.Glossary.Title">อภิธานศัพท์</sys:String>
+    <sys:String x:Key="S.Glossary.CardHint">แปลชื่อและศัพท์เฉพาะตามที่กำหนด ให้คำแปลสม่ำเสมอ</sys:String>
+    <sys:String x:Key="S.Glossary.None">ไม่ใช้</sys:String>
+    <sys:String x:Key="S.Glossary.ListItem">{0} ({1})</sys:String>
+    <sys:String x:Key="S.Glossary.Manage">จัดการ</sys:String>
+    <sys:String x:Key="S.Glossary.New">ใหม่</sys:String>
+    <sys:String x:Key="S.Glossary.Import">นำเข้า</sys:String>
+    <sys:String x:Key="S.Glossary.NoLists">ยังไม่มีอภิธานศัพท์</sys:String>
+    <sys:String x:Key="S.Glossary.InUse">กำลังใช้</sys:String>
+    <sys:String x:Key="S.Glossary.Count">{0} รายการ</sys:String>
+    <sys:String x:Key="S.Glossary.Name">ชื่อ</sys:String>
+    <sys:String x:Key="S.Glossary.Search">ค้นหาต้นฉบับหรือคำแปล</sys:String>
+    <sys:String x:Key="S.Glossary.PasteMany">เพิ่มหลายรายการ</sys:String>
+    <sys:String x:Key="S.Glossary.Export">ส่งออก</sys:String>
+    <sys:String x:Key="S.Glossary.Delete">ลบอภิธานศัพท์</sys:String>
+    <sys:String x:Key="S.Glossary.PasteHelp">บรรทัดละหนึ่งรายการ คั่นต้นฉบับกับคำแปลด้วย “=” หรือคัดลอกแถวจาก Excel หรือตารางอื่นมาวางได้เลย</sys:String>
+    <sys:String x:Key="S.Glossary.PasteLine">บรรทัด</sys:String>
+    <sys:String x:Key="S.Glossary.Source">ต้นฉบับ</sys:String>
+    <sys:String x:Key="S.Glossary.Target">คำแปล</sys:String>
+    <sys:String x:Key="S.Glossary.PasteAdd">เพิ่ม</sys:String>
+    <sys:String x:Key="S.Glossary.Applies">อภิธานศัพท์นี้ใช้เฉพาะเมื่อภาษาปลายทางเป็น {0}</sys:String>
+    <sys:String x:Key="S.Glossary.TargetLanguage">ภาษาของคำแปล</sys:String>
+    <sys:String x:Key="S.Glossary.Empty">ยังไม่มีรายการ</sys:String>
+    <sys:String x:Key="S.Glossary.DeleteEntry">ลบรายการ</sys:String>
+    <sys:String x:Key="S.Glossary.DeleteTitle">ลบอภิธานศัพท์</sys:String>
+    <sys:String x:Key="S.Glossary.DeleteConfirm">ลบอภิธานศัพท์ “{0}” ใช่ไหม</sys:String>
+    <sys:String x:Key="S.Glossary.DeleteAction">ลบ</sys:String>
+    <sys:String x:Key="S.Glossary.Unnamed">ไม่มีชื่อ</sys:String>
+    <sys:String x:Key="S.Glossary.DefaultName">อภิธานศัพท์ใหม่</sys:String>
+    <sys:String x:Key="S.Glossary.EntryCount">{0} / {1} รายการ</sys:String>
+    <sys:String x:Key="S.Glossary.Example">เช่น {0}</sys:String>
+    <sys:String x:Key="S.Glossary.ImportFilter">อภิธานศัพท์ (*.tsv;*.csv;*.txt)|*.tsv;*.csv;*.txt|ไฟล์ทั้งหมด (*.*)|*.*</sys:String>
+    <sys:String x:Key="S.Glossary.ImportFailed">อ่าน “{0}” ไม่ได้</sys:String>
+    <sys:String x:Key="S.Glossary.ImportNothing">“{0}” ไม่มีรายการที่เพิ่มได้</sys:String>
+    <sys:String x:Key="S.Glossary.Imported">นำเข้า “{0}” แล้ว: {1} รายการ</sys:String>
+    <sys:String x:Key="S.Glossary.ExportFilter">อภิธานศัพท์ (*.tsv)|*.tsv</sys:String>
+    <sys:String x:Key="S.Glossary.Exported">ส่งออก “{0}” แล้ว</sys:String>
+    <sys:String x:Key="S.Glossary.ExportFailed">เขียน “{0}” ไม่ได้</sys:String>
+    <sys:String x:Key="S.Glossary.ProblemNoSeparator">รูปแบบไม่ถูกต้อง: ไม่พบ “=”</sys:String>
+    <sys:String x:Key="S.Glossary.ProblemEmpty">รูปแบบไม่ถูกต้อง: ต้นฉบับหรือคำแปลว่าง</sys:String>
+    <sys:String x:Key="S.Glossary.ProblemTooLong">รูปแบบไม่ถูกต้อง: ยาวเกิน 40 ตัวอักษร</sys:String>
+    <sys:String x:Key="S.Glossary.Replaces">แทนที่ “{0}”</sys:String>
+    <sys:String x:Key="S.Glossary.PasteCount">เพิ่มได้ {0} รายการ</sys:String>
+    <sys:String x:Key="S.Glossary.PasteSeparator" xml:space="preserve">; </sys:String>
+    <sys:String x:Key="S.Glossary.PasteBad">อ่านไม่ได้ {0} บรรทัด</sys:String>
+    <sys:String x:Key="S.Glossary.EmptyHint">พิมพ์ด้านบนแล้วกด Enter เพื่อเพิ่ม หรือใช้ “เพิ่มหลายรายการ”</sys:String>
+    <sys:String x:Key="S.Glossary.NoMatch">ไม่มีรายการที่ตรงกับ “{0}”</sys:String>
+    <sys:String x:Key="S.Glossary.MatchCount">ตรงกัน {0} รายการ</sys:String>
+    <sys:String x:Key="S.Glossary.AddEntry">เพิ่ม</sys:String>
+    <sys:String x:Key="S.Glossary.Updated">อัปเดต “{0}” แล้ว</sys:String>
+    <sys:String x:Key="S.Glossary.Added">เพิ่มแล้ว {0} รายการ</sys:String>
+    <sys:String x:Key="S.Glossary.Full">ครบจำนวนสูงสุด {0} รายการแล้ว</sys:String>
+    <sys:String x:Key="S.Glossary.BatchTarget">เพิ่มลงใน “{0}”</sys:String>
+    <sys:String x:Key="S.Glossary.BatchPreviewEmpty">พิมพ์หรือวางเพื่อดูตัวอย่างที่นี่</sys:String>
+    <sys:String x:Key="S.Glossary.NewGlossary">อภิธานศัพท์ใหม่</sys:String>
+    <sys:String x:Key="S.Glossary.DeleteNamed">ลบ “{0}”</sys:String>
+    <sys:String x:Key="S.Glossary.BatchConfirmTitle">บางบรรทัดมีรูปแบบไม่ถูกต้อง</sys:String>
+    <sys:String x:Key="S.Glossary.BatchConfirmBody">จะข้าม {0} บรรทัดที่รูปแบบไม่ถูกต้อง ส่วนอีก {1} รายการจะถูกเพิ่มลงในอภิธานศัพท์</sys:String>
+    <sys:String x:Key="S.Glossary.BatchConfirmBack">กลับไปแก้ไข</sys:String>
+    <sys:String x:Key="S.Glossary.Scope">ตอนนี้ใช้เฉพาะกับการแปลด้วย AI (แบบเข้ากันได้กับ OpenAI, DeepSeek, แปลผ่านคลาวด์) บริการแปลอื่นไม่ใช้</sys:String>
 
 </ResourceDictionary>

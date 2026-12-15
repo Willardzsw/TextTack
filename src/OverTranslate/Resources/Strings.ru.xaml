@@ -528,6 +528,8 @@
     <sys:String x:Key="S.Settings.HotkeyUnset">Не задано</sys:String>
     <sys:String x:Key="S.Settings.ProviderFollowGlobal">Как в общих настройках ({0})</sys:String>
     <sys:String x:Key="S.Settings.HotkeyNeedsModifier">✗ Одной клавишей можно назначить только F1–F24, Pause или Scroll Lock — для остальных нужны Ctrl/Alt/Shift</sys:String>
+    <sys:String x:Key="S.Settings.HotkeyCopyRefused">✗ Ctrl+C — это копирование, назначить нельзя. Для Ctrl+C+C удерживайте Ctrl и быстро нажмите C дважды</sys:String>
+    <sys:String x:Key="S.Settings.HotkeyPasteRefused">✗ Ctrl+V — это вставка, назначить нельзя</sys:String>
 
     <sys:String x:Key="S.Settings.General">Общие</sys:String>
     <sys:String x:Key="S.Settings.CaptureHotkey">Снимок экрана</sys:String>
@@ -978,5 +980,68 @@
     <sys:String x:Key="S.Settings.PinMiddleButton">Средняя кнопка</sys:String>
 
     <sys:String x:Key="S.Pin.Edit">Изменить / перевести</sys:String>
+
+    <!-- 詞彙表 (ported from upstream #228) -->
+    <sys:String x:Key="S.Settings.ProviderGroupAids">Инструменты перевода</sys:String>
+    <sys:String x:Key="S.Glossary.Title">Глоссарий</sys:String>
+    <sys:String x:Key="S.Glossary.CardHint">Имена и термины переводятся так, как указано, и остаются единообразными</sys:String>
+    <sys:String x:Key="S.Glossary.None">Не использовать</sys:String>
+    <sys:String x:Key="S.Glossary.ListItem">{0} ({1})</sys:String>
+    <sys:String x:Key="S.Glossary.Manage">Управление</sys:String>
+    <sys:String x:Key="S.Glossary.New">Создать</sys:String>
+    <sys:String x:Key="S.Glossary.Import">Импорт</sys:String>
+    <sys:String x:Key="S.Glossary.NoLists">Глоссариев пока нет</sys:String>
+    <sys:String x:Key="S.Glossary.InUse">Используется</sys:String>
+    <sys:String x:Key="S.Glossary.Count">Записей: {0}</sys:String>
+    <sys:String x:Key="S.Glossary.Name">Название</sys:String>
+    <sys:String x:Key="S.Glossary.Search">Поиск по оригиналу или переводу</sys:String>
+    <sys:String x:Key="S.Glossary.PasteMany">Пакетный ввод</sys:String>
+    <sys:String x:Key="S.Glossary.Export">Экспорт</sys:String>
+    <sys:String x:Key="S.Glossary.Delete">Удалить глоссарий</sys:String>
+    <sys:String x:Key="S.Glossary.PasteHelp">По одной записи в строке, оригинал и перевод разделяются знаком «=». Можно также вставить строки, скопированные из Excel или другой таблицы.</sys:String>
+    <sys:String x:Key="S.Glossary.PasteLine">Стр.</sys:String>
+    <sys:String x:Key="S.Glossary.Source">Оригинал</sys:String>
+    <sys:String x:Key="S.Glossary.Target">Перевод</sys:String>
+    <sys:String x:Key="S.Glossary.PasteAdd">Добавить</sys:String>
+    <sys:String x:Key="S.Glossary.Applies">Этот глоссарий применяется, только когда язык перевода — «{0}».</sys:String>
+    <sys:String x:Key="S.Glossary.TargetLanguage">Язык перевода</sys:String>
+    <sys:String x:Key="S.Glossary.Empty">Записей пока нет</sys:String>
+    <sys:String x:Key="S.Glossary.DeleteEntry">Удалить запись</sys:String>
+    <sys:String x:Key="S.Glossary.DeleteTitle">Удалить глоссарий</sys:String>
+    <sys:String x:Key="S.Glossary.DeleteConfirm">Удалить глоссарий «{0}»?</sys:String>
+    <sys:String x:Key="S.Glossary.DeleteAction">Удалить</sys:String>
+    <sys:String x:Key="S.Glossary.Unnamed">Без названия</sys:String>
+    <sys:String x:Key="S.Glossary.DefaultName">Новый глоссарий</sys:String>
+    <sys:String x:Key="S.Glossary.EntryCount">{0} / {1}</sys:String>
+    <sys:String x:Key="S.Glossary.Example">Пример: {0}</sys:String>
+    <sys:String x:Key="S.Glossary.ImportFilter">Глоссарий (*.tsv;*.csv;*.txt)|*.tsv;*.csv;*.txt|Все файлы (*.*)|*.*</sys:String>
+    <sys:String x:Key="S.Glossary.ImportFailed">Не удалось прочитать «{0}».</sys:String>
+    <sys:String x:Key="S.Glossary.ImportNothing">В «{0}» нет записей для добавления.</sys:String>
+    <sys:String x:Key="S.Glossary.Imported">Импортировано из «{0}»: {1}.</sys:String>
+    <sys:String x:Key="S.Glossary.ExportFilter">Глоссарий (*.tsv)|*.tsv</sys:String>
+    <sys:String x:Key="S.Glossary.Exported">Экспортировано: «{0}».</sys:String>
+    <sys:String x:Key="S.Glossary.ExportFailed">Не удалось записать «{0}».</sys:String>
+    <sys:String x:Key="S.Glossary.ProblemNoSeparator">Неверный формат: нет знака «=»</sys:String>
+    <sys:String x:Key="S.Glossary.ProblemEmpty">Неверный формат: оригинал или перевод пуст</sys:String>
+    <sys:String x:Key="S.Glossary.ProblemTooLong">Неверный формат: длиннее 40 символов</sys:String>
+    <sys:String x:Key="S.Glossary.Replaces">заменит «{0}»</sys:String>
+    <sys:String x:Key="S.Glossary.PasteCount">Можно добавить: {0}</sys:String>
+    <sys:String x:Key="S.Glossary.PasteSeparator" xml:space="preserve">; </sys:String>
+    <sys:String x:Key="S.Glossary.PasteBad">Не распознано строк: {0}</sys:String>
+    <sys:String x:Key="S.Glossary.EmptyHint">Введите запись выше и нажмите Enter или воспользуйтесь пакетным вводом.</sys:String>
+    <sys:String x:Key="S.Glossary.NoMatch">Нет записей, соответствующих «{0}»</sys:String>
+    <sys:String x:Key="S.Glossary.MatchCount">Найдено: {0}</sys:String>
+    <sys:String x:Key="S.Glossary.AddEntry">Добавить</sys:String>
+    <sys:String x:Key="S.Glossary.Updated">Запись «{0}» обновлена</sys:String>
+    <sys:String x:Key="S.Glossary.Added">Добавлено записей: {0}</sys:String>
+    <sys:String x:Key="S.Glossary.Full">Достигнут предел: {0} записей</sys:String>
+    <sys:String x:Key="S.Glossary.BatchTarget">В глоссарий «{0}»</sys:String>
+    <sys:String x:Key="S.Glossary.BatchPreviewEmpty">Введите или вставьте текст, чтобы увидеть предпросмотр.</sys:String>
+    <sys:String x:Key="S.Glossary.NewGlossary">Создать глоссарий</sys:String>
+    <sys:String x:Key="S.Glossary.DeleteNamed">Удалить «{0}»</sys:String>
+    <sys:String x:Key="S.Glossary.BatchConfirmTitle">Часть строк в неверном формате</sys:String>
+    <sys:String x:Key="S.Glossary.BatchConfirmBody">Строк в неверном формате: {0}, они будут пропущены. Остальные записи ({1}) будут добавлены в глоссарий.</sys:String>
+    <sys:String x:Key="S.Glossary.BatchConfirmBack">Вернуться к правке</sys:String>
+    <sys:String x:Key="S.Glossary.Scope">Сейчас применяется только ИИ-сервисами (совместимый с OpenAI, DeepSeek, Облачный перевод); остальные сервисы перевода его не используют.</sys:String>
 
 </ResourceDictionary>

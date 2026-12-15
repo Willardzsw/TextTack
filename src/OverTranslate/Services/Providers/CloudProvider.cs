@@ -81,7 +81,8 @@ public sealed class CloudProvider : ITranslationProvider
         SendSeed: false,
         ReasoningEffort: OpenAiModelProfile.ThinkingOffEffort,
         TimeoutSeconds: TimeoutSeconds,
-        Batch: true);
+        Batch: true,
+        Glossary: settings.Glossary);
 
     public async Task<(List<TranslatedBlock> Blocks, string DetectedLang)> TranslateAsync(
         List<OcrTextBlock> blocks, string sourceLang, string targetLang, string apiKey,

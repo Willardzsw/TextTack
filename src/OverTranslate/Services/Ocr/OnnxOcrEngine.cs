@@ -879,11 +879,14 @@ internal sealed class OnnxOcrEngine : IOcrEngine
                 scale.DstWidth, scale.DstHeight,
                 scale.ScaleWidth, scale.ScaleHeight,
                 options.BoxThresh, options.BoxScoreThresh, options.UnClipRatio);
-            return (IReadOnlyList<RapidOcrNet.TextBox>)DetectorPostProcessMethod.Invoke(detector, new object[]
-            {
-                output, scale.DstHeight, scale.DstWidth, scale,
-                options.BoxScoreThresh, options.BoxThresh, options.UnClipRatio,
-            })!;
+            // On one long-lived thread, so the library's pooled contour-search array is reused
+            // instead of allocated on the large object heap each pass (upstream ed28efd8).
+            return DetectorPostProcessThread.Run(() => (IReadOnlyList<RapidOcrNet.TextBox>)DetectorPostProcessMethod.Invoke(
+                detector, new object[]
+                {
+                    output, scale.DstHeight, scale.DstWidth, scale,
+                    options.BoxScoreThresh, options.BoxThresh, options.UnClipRatio,
+                })!);
         }
         catch (Exception ex)
         {

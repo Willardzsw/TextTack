@@ -555,6 +555,8 @@
     <sys:String x:Key="S.Settings.HotkeyUnset">未設定</sys:String>
     <sys:String x:Key="S.Settings.ProviderFollowGlobal">跟隨全域（{0}）</sys:String>
     <sys:String x:Key="S.Settings.HotkeyNeedsModifier">✗ 單一按鍵只能是 F1–F24、Pause 或 Scroll Lock，其他按鍵請搭配 Ctrl／Alt／Shift</sys:String>
+    <sys:String x:Key="S.Settings.HotkeyCopyRefused">✗ Ctrl+C 為複製，無法設為快捷鍵；Ctrl+C+C 請按住 Ctrl 快速連按兩下 C</sys:String>
+    <sys:String x:Key="S.Settings.HotkeyPasteRefused">✗ Ctrl+V 為貼上，無法設為快捷鍵</sys:String>
 
     <sys:String x:Key="S.Settings.General">一般設定</sys:String>
     <sys:String x:Key="S.Settings.CaptureHotkey">截圖翻譯</sys:String>
@@ -1008,5 +1010,68 @@
     <sys:String x:Key="S.Settings.PinMiddleButton">滑鼠中鍵</sys:String>
 
     <sys:String x:Key="S.Pin.Edit">編輯 / 翻譯</sys:String>
+
+    <!-- 詞彙表 (ported from upstream #228) -->
+    <sys:String x:Key="S.Settings.ProviderGroupAids">翻譯輔助</sys:String>
+    <sys:String x:Key="S.Glossary.Title">詞彙表</sys:String>
+    <sys:String x:Key="S.Glossary.CardHint">翻譯時優先使用指定詞彙，讓專有名詞保持一致</sys:String>
+    <sys:String x:Key="S.Glossary.None">不使用</sys:String>
+    <sys:String x:Key="S.Glossary.ListItem">{0}（{1}）</sys:String>
+    <sys:String x:Key="S.Glossary.Manage">管理</sys:String>
+    <sys:String x:Key="S.Glossary.New">新增</sys:String>
+    <sys:String x:Key="S.Glossary.Import">匯入</sys:String>
+    <sys:String x:Key="S.Glossary.NoLists">尚無詞彙表</sys:String>
+    <sys:String x:Key="S.Glossary.InUse">使用中</sys:String>
+    <sys:String x:Key="S.Glossary.Count">{0} 條</sys:String>
+    <sys:String x:Key="S.Glossary.Name">名稱</sys:String>
+    <sys:String x:Key="S.Glossary.Search">搜尋原文或譯文</sys:String>
+    <sys:String x:Key="S.Glossary.PasteMany">批次輸入</sys:String>
+    <sys:String x:Key="S.Glossary.Export">匯出</sys:String>
+    <sys:String x:Key="S.Glossary.Delete">刪除詞彙表</sys:String>
+    <sys:String x:Key="S.Glossary.PasteHelp">每行一條，原文與譯文以「=」分隔；也可直接從 Excel 等表格複製貼上。</sys:String>
+    <sys:String x:Key="S.Glossary.PasteLine">行</sys:String>
+    <sys:String x:Key="S.Glossary.Source">原文</sys:String>
+    <sys:String x:Key="S.Glossary.Target">譯文</sys:String>
+    <sys:String x:Key="S.Glossary.PasteAdd">加入</sys:String>
+    <sys:String x:Key="S.Glossary.Applies">此詞彙表僅在目標語言為「{0}」時套用。</sys:String>
+    <sys:String x:Key="S.Glossary.TargetLanguage">譯文語言</sys:String>
+    <sys:String x:Key="S.Glossary.Empty">尚無條目</sys:String>
+    <sys:String x:Key="S.Glossary.DeleteEntry">刪除項次</sys:String>
+    <sys:String x:Key="S.Glossary.DeleteTitle">刪除詞彙表</sys:String>
+    <sys:String x:Key="S.Glossary.DeleteConfirm">確定刪除「{0}」詞彙表嗎？</sys:String>
+    <sys:String x:Key="S.Glossary.DeleteAction">刪除</sys:String>
+    <sys:String x:Key="S.Glossary.Unnamed">未命名</sys:String>
+    <sys:String x:Key="S.Glossary.DefaultName">新詞彙表</sys:String>
+    <sys:String x:Key="S.Glossary.EntryCount">{0} / {1} 條</sys:String>
+    <sys:String x:Key="S.Glossary.Example">例：{0}</sys:String>
+    <sys:String x:Key="S.Glossary.ImportFilter">詞彙表 (*.tsv;*.csv;*.txt)|*.tsv;*.csv;*.txt|所有檔案 (*.*)|*.*</sys:String>
+    <sys:String x:Key="S.Glossary.ImportFailed">無法讀取「{0}」。</sys:String>
+    <sys:String x:Key="S.Glossary.ImportNothing">「{0}」中沒有可加入的條目。</sys:String>
+    <sys:String x:Key="S.Glossary.Imported">已匯入「{0}」：{1} 條。</sys:String>
+    <sys:String x:Key="S.Glossary.ExportFilter">詞彙表 (*.tsv)|*.tsv</sys:String>
+    <sys:String x:Key="S.Glossary.Exported">已匯出「{0}」。</sys:String>
+    <sys:String x:Key="S.Glossary.ExportFailed">無法寫入「{0}」。</sys:String>
+    <sys:String x:Key="S.Glossary.ProblemNoSeparator">格式錯誤：找不到「=」</sys:String>
+    <sys:String x:Key="S.Glossary.ProblemEmpty">格式錯誤：原文或譯文是空的</sys:String>
+    <sys:String x:Key="S.Glossary.ProblemTooLong">格式錯誤：超過 40 字</sys:String>
+    <sys:String x:Key="S.Glossary.Replaces">取代「{0}」</sys:String>
+    <sys:String x:Key="S.Glossary.PasteCount">可加入 {0} 條</sys:String>
+    <sys:String x:Key="S.Glossary.PasteSeparator">；</sys:String>
+    <sys:String x:Key="S.Glossary.PasteBad">{0} 行無法解析</sys:String>
+    <sys:String x:Key="S.Glossary.EmptyHint">於上方輸入後按 Enter 加入，或使用「批次輸入」。</sys:String>
+    <sys:String x:Key="S.Glossary.NoMatch">沒有符合「{0}」的條目</sys:String>
+    <sys:String x:Key="S.Glossary.MatchCount">符合 {0} 條</sys:String>
+    <sys:String x:Key="S.Glossary.AddEntry">加入</sys:String>
+    <sys:String x:Key="S.Glossary.Updated">已更新「{0}」</sys:String>
+    <sys:String x:Key="S.Glossary.Added">已加入 {0} 條</sys:String>
+    <sys:String x:Key="S.Glossary.Full">已達 {0} 條上限</sys:String>
+    <sys:String x:Key="S.Glossary.BatchTarget">加入「{0}」</sys:String>
+    <sys:String x:Key="S.Glossary.BatchPreviewEmpty">輸入或貼上後於此預覽。</sys:String>
+    <sys:String x:Key="S.Glossary.NewGlossary">新增詞彙表</sys:String>
+    <sys:String x:Key="S.Glossary.DeleteNamed">刪除「{0}」</sys:String>
+    <sys:String x:Key="S.Glossary.BatchConfirmTitle">部分內容格式錯誤</sys:String>
+    <sys:String x:Key="S.Glossary.BatchConfirmBody">{0} 行格式錯誤，將略過不加入；其餘 {1} 條會加入詞彙表。</sys:String>
+    <sys:String x:Key="S.Glossary.BatchConfirmBack">返回修改</sys:String>
+    <sys:String x:Key="S.Glossary.Scope">目前僅在 AI 翻譯（OpenAI 相容、DeepSeek、雲翻譯）時套用，一般翻譯服務不使用。</sys:String>
 
 </ResourceDictionary>

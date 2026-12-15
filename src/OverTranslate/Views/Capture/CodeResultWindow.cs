@@ -160,7 +160,7 @@ public sealed class CodeResultWindow : Window
         {
             try
             {
-                System.Windows.Clipboard.SetText(code.Text);
+                ClipboardWriter.SetText(code.Text);
                 copy.Content = LocalizationService.Get("S.Main.CopiedTitle");
             }
             catch (Exception ex)

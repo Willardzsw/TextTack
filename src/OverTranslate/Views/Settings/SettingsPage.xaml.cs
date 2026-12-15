@@ -392,6 +392,7 @@ public partial class SettingsPage : UserControl
 
             LoadProviderRows(s);
             RefreshServiceTiles();
+            RefreshGlossaryRow();
             UpdateScreenshotPathVisibility();
             UpdateDebugScopeAvailability();
             UpdateVerboseLoggingAvailability();
@@ -925,6 +926,54 @@ public partial class SettingsPage : UserControl
     /// Public because the shell calls it when the settings panel is dismissed: what was typed in
     /// there is exactly what these tiles report.
     /// </remarks>
+    // ── 詞彙表 (ported from upstream #228) ───────────────────────────────────
+
+    private sealed record GlossaryChoice(string Id, string Display);
+
+    private bool _glossaryLoading;
+
+    /// <summary>The glossary row: which one is in use.</summary>
+    /// <remarks>
+    /// Public because the shell calls it when the glossary card closes. No warning when the
+    /// glossary's language is not one being translated into: 截圖翻譯, 即時翻譯 and 替換翻譯 each have a
+    /// target language of their own, and the card says above the entries which language it is for.
+    /// </remarks>
+    public void RefreshGlossaryRow()
+    {
+        var glossary = SettingsService.Instance.Current.Glossary;
+        _glossaryLoading = true;
+        try
+        {
+            GlossaryPicker.ItemsSource = new[] { new GlossaryChoice("", LocalizationService.Get("S.Glossary.None")) }
+                .Concat(glossary.Lists.Select(list => new GlossaryChoice(list.Id, LocalizationService.Format(
+                    "S.Glossary.ListItem",
+                    list.Name.Length > 0 ? list.Name : LocalizationService.Get("S.Glossary.Unnamed"),
+                    list.Entries.Count))))
+                .ToList();
+            GlossaryPicker.SelectedValue = glossary.Active?.Id ?? "";
+        }
+        finally
+        {
+            _glossaryLoading = false;
+        }
+    }
+
+    private void GlossaryPicker_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_glossaryLoading || GlossaryPicker.SelectedValue is not string id) return;
+        var copy = SettingsService.Instance.Current.Glossary.Clone();
+        copy.ActiveId = id;
+        SettingsService.Instance.Current.Glossary = copy;
+        SettingsService.Instance.Save();
+        RefreshGlossaryRow();
+    }
+
+    private void GlossaryManageBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (Window.GetWindow(this) is Shell.ShellWindow shell)
+            shell.OpenGlossary();
+    }
+
     public void RefreshServiceTiles()
     {
         var s = SettingsService.Instance.Current;
@@ -1654,7 +1703,7 @@ public partial class SettingsPage : UserControl
 
         try
         {
-            Clipboard.SetText(code);
+            ClipboardWriter.SetText(code);
             FlashSuccess(LocalizationService.Get("S.Settings.DiagnosticsCodeCopied"));
         }
         catch (Exception)
@@ -2102,19 +2151,11 @@ public partial class SettingsPage : UserControl
         if (vk == 0) return;
 
         var trigger = ShortcutTrigger.Keyboard(mods, vk);
-
-        // A bare key is not merely watched, it is taken from every other application — so only the
-        // keys that can afford to be taken are offered. See HotkeyBindings.IsBindable.
-        if (!HotkeyBindings.IsBindable(trigger))
-        {
-            ShowError(LocalizationService.Get("S.Settings.HotkeyNeedsModifier"));
-            StopRecording();
-            return;
-        }
-
         var prefix = GlobalHotkey.ModifiersToString(mods);
         var display = string.IsNullOrEmpty(prefix) ? key.ToString() : $"{prefix}+{key}";
 
+        // Held back before the check below, which refuses Ctrl+C: it is also the start of Ctrl+C+C,
+        // and only if no second C comes is it refused — see CommitPendingCtrlC.
         if (mods == GlobalHotkey.MOD_CONTROL && key == Key.C)
         {
             _pendingCtrlC = (recording, trigger, display);
@@ -2123,7 +2164,29 @@ public partial class SettingsPage : UserControl
             return;
         }
 
+        // A bare key is not merely watched, it is taken from every other application — so only the
+        // keys that can afford to be taken are offered. See HotkeyBindings.IsBindable.
+        if (!HotkeyBindings.IsBindable(trigger))
+        {
+            RefuseUnbindable(trigger);
+            return;
+        }
+
         CommitShortcut(recording, trigger, display);
+    }
+
+    /// <summary>
+    /// Says why a combination cannot be a shortcut and ends recording; nothing is saved.
+    /// </summary>
+    /// <remarks>
+    /// Ctrl+C is most often reached by someone aiming for Ctrl+C+C whose second C came too late, so
+    /// its message says how Ctrl+C+C is pressed. Ported from upstream 27f8e9cd.
+    /// </remarks>
+    private void RefuseUnbindable(ShortcutTrigger trigger)
+    {
+        ShowError(LocalizationService.Get(
+            HotkeyBindings.RefusalKey(trigger) ?? "S.Settings.HotkeyNeedsModifier"));
+        StopRecording();
     }
 
     private void HotkeyBox_PreviewKeyUp(object sender, KeyEventArgs e)
@@ -2161,7 +2224,12 @@ public partial class SettingsPage : UserControl
         return true;
     }
 
-    /// <summary>No second C came: it was Ctrl+C after all.</summary>
+    /// <summary>No second C came: it was Ctrl+C after all, which is refused.</summary>
+    /// <remarks>
+    /// Committing it is how 取詞翻譯 could end up on Ctrl+C and fire itself until the desktop's input
+    /// stopped (upstream, 2026-11-20). CommitShortcut refuses it — see
+    /// <see cref="HotkeyBindings.IsSentByThisApplication"/>.
+    /// </remarks>
     private void CommitPendingCtrlC()
     {
         _ctrlCCommitTimer.Stop();
@@ -2223,6 +2291,13 @@ public partial class SettingsPage : UserControl
     /// </remarks>
     private void CommitShortcut(HotkeyField recording, ShortcutTrigger trigger, string display)
     {
+        // Every recording path ends here, so this is the one check none of them can miss.
+        if (!HotkeyBindings.IsBindable(trigger))
+        {
+            RefuseUnbindable(trigger);
+            return;
+        }
+
         var settings = SettingsService.Instance.Current;
         var enabled = HotkeyBindings.Resolve(settings)
             .Where(binding => binding.Enabled)

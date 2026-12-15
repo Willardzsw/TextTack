@@ -156,6 +156,9 @@ public partial class ShellWindow : Window
         // opens the service panel more than once.
         ServiceSettings.Closed += (_, _) => _settingsPage?.RefreshServiceTiles();
         DiagnosticNote.Closed += (_, result) => _settingsPage?.ReportDiagnosticUpload(result);
+        Glossary.Closed += (_, _) => _settingsPage?.RefreshGlossaryRow();
+        // In a wide window the glossary card follows the page's width rather than the window's.
+        Glossary.WidthReference = ContentHost;
 
         // Subscribed rather than refreshed on show: a session ending brings this window back with
         // Show(), not through ShowOrActivate, so nothing else would clear the disabled state and
@@ -617,6 +620,9 @@ public partial class ShellWindow : Window
     /// and an upload in flight is exactly the moment the user must not be able to navigate away
     /// from the thing that will tell them how it went.
     /// </remarks>
+    /// <summary>The 詞彙表 card over the window (upstream #228).</summary>
+    public void OpenGlossary() => Glossary.Open();
+
     public void OpenDiagnosticNote(string bundlePath)
         => DiagnosticNote.Open(bundlePath);
 

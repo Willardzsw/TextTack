@@ -748,7 +748,7 @@ public class SettingsParsingTests
             captureGroup > lastFlatKey,
             "grouped settings must be written after every flat one");
         Assert.Equal(
-            ["Capture", "Pin", "MouseEnhance", "StickyNote", "TrayMenu", "QuickLookup", "QuickTranslate", "Realtime", "OcrDebug", "OpenAi"], rootKeys.TakeLast(10));
+            ["Capture", "Pin", "MouseEnhance", "StickyNote", "TrayMenu", "QuickLookup", "QuickTranslate", "Realtime", "OcrDebug", "OpenAi", "Glossary"], rootKeys.TakeLast(11));
     }
 
     /// <summary>

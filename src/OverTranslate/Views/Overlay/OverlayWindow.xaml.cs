@@ -154,7 +154,15 @@ public partial class OverlayWindow : Window
         return (IntPtr)MA_NOACTIVATE;
     }
 
-    // Shows a centered status card and clears old bubbles so the indicator is unobstructed.
+    /// <summary>
+    /// Clears the old bubbles while a capture is being recognised or translated.
+    /// </summary>
+    /// <remarks>
+    /// TextTack no longer shows the centred 識別中／翻譯中 card here (removed 2026-12-15 at the user's
+    /// request): it covered the middle of the selection, and the capture toolbar already shows the
+    /// busy state on its translate button. The parameters stay so the callers and upstream merges
+    /// keep their shape; <paramref name="statusText"/> is kept on the hidden card for automation only.
+    /// </remarks>
     public void ShowProcessing(double selPhysX, double selPhysY, double selPhysW, double selPhysH, string statusText)
     {
         _currentOcrBlocks = [];
@@ -164,28 +172,8 @@ public partial class OverlayWindow : Window
         BubbleTextCanvas.Children.Clear();
         DebugCanvas.Children.Clear();
 
-        double winPhysLeft = _physBounds.Left;
-        double winPhysTop  = _physBounds.Top;
-
         ProcessingText.Text = statusText;
-        ProcessingBorder.Visibility = Visibility.Hidden;
-
-        // This window spans every monitor and so renders at a single DPI; on a monitor at another
-        // scale the card would come out the wrong physical size. Applied before Measure so the
-        // desired size below is the transformed one the centring needs.
-        double relScale = ScreenGeometry.ScaleAt(
-            (int)(selPhysX + selPhysW / 2), (int)(selPhysY + selPhysH / 2)) / _dpiX;
-        ProcessingBorder.LayoutTransform = relScale == 1.0
-            ? Transform.Identity
-            : new ScaleTransform(relScale, relScale);
-
-        ProcessingBorder.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
-        var desired = ProcessingBorder.DesiredSize;
-        double cx = (selPhysX + selPhysW / 2 - winPhysLeft) / _dpiX - desired.Width  / 2;
-        double cy = (selPhysY + selPhysH / 2 - winPhysTop)  / _dpiY - desired.Height / 2;
-        Canvas.SetLeft(ProcessingBorder, cx);
-        Canvas.SetTop(ProcessingBorder,  cy);
-        ProcessingBorder.Visibility = Visibility.Visible;
+        ProcessingBorder.Visibility = Visibility.Collapsed;
     }
 
     /// <summary>
