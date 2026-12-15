@@ -38,6 +38,11 @@ public record TranslatedBlock(
     public bool RunsAcross { get; init; }
 
     /// <summary>
+    /// Carried over from the block this was read from — see <see cref="OcrTextBlock.ReadAs"/>.
+    /// </summary>
+    public Realtime.RealtimeBlockMode? ReadAs { get; init; }
+
+    /// <summary>
     /// Carried over from the block this was read from — see <see cref="OcrTextBlock.FontGlyphHeight"/>.
     /// </summary>
     public double? FontGlyphHeight { get; init; }
@@ -56,6 +61,13 @@ public record TranslatedBlock(
     /// name or "OK" translates to itself, and a caller that retried those would retry forever.
     /// </remarks>
     public bool Untranslated { get; init; }
+
+    /// <summary>
+    /// True when the realtime overlay leaves this line out: what it would draw is what the screen
+    /// already shows — see Realtime.RealtimeHiddenText. The line still holds its place among the
+    /// others. Ported from upstream with realtime translation; nothing else in TextTack sets it.
+    /// </summary>
+    public bool Hidden { get; init; }
 }
 
 public class TranslationService

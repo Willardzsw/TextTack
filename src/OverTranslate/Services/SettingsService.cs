@@ -211,6 +211,15 @@ public class SettingsService
         if (Ocr.OcrModelCatalog.IsLegacyIndex(settings.OcrModels.Device))
             settings.OcrModels.Device = LegacyGpuReplacement();
 
+        // 即時翻譯's own modes and kept framings (ported from upstream): read entry by entry with
+        // their own converters, so one unreadable entry costs only itself, then tidied.
+        settings.Realtime.Profiles = RealtimeSettings.CleanProfiles(ReadOneByOne<RealtimeProfile>(
+            root, nameof(RealtimeSettings.Profiles), "realtime mode"));
+        settings.Realtime.FramingPresets = RealtimeSettings.CleanFramingPresets(ReadOneByOne<RealtimeFramingPreset>(
+            root, nameof(RealtimeSettings.FramingPresets), "realtime framing preset"));
+        settings.Realtime.FramingSkippedTargets =
+            RealtimeSettings.CleanFramingSkipped(settings.Realtime.FramingSkippedTargets);
+
         // 替換翻譯's languages (QuickTranslate, its name before #277). The grouped section wins.
         // Older files used flat QuickTranslate* keys, and before that shared the text-translation
         // pair. Migrate only when the group is absent.
@@ -230,6 +239,26 @@ public class SettingsService
                 settings.QuickTranslate.TargetLanguage = target.Code;
         }
         return settings;
+    }
+
+    private static List<T?> ReadOneByOne<T>(JsonObject root, string listName, string what) where T : class
+    {
+        var read = new List<T?>();
+        if (root[nameof(AppSettings.Realtime)] is not JsonObject realtime ||
+            realtime[listName] is not JsonArray entries) return read;
+
+        foreach (var entry in entries)
+        {
+            try
+            {
+                read.Add(entry?.Deserialize<T>());
+            }
+            catch (Exception ex) when (ex is JsonException or NotSupportedException or InvalidOperationException)
+            {
+                Log.Warn(ex, "Ignoring an unreadable {0}; keeping the others", what);
+            }
+        }
+        return read;
     }
 
     /// <summary>
@@ -436,6 +465,49 @@ public class SettingsService
     /// keeping whatever it has selected.
     /// </summary>
     public event EventHandler? ProviderVisibilityChanged;
+
+    /// <summary>
+    /// Raised as the docked bar's handle opacity is changed on either 顯示外觀, with the value now
+    /// shown, so a handle on the screen follows a slider being dragged. Ported from upstream.
+    /// </summary>
+    public event EventHandler<int>? RealtimeDockHandleOpacityChanged;
+
+    /// <summary>Announces <see cref="RealtimeDockHandleOpacityChanged"/>; stores nothing.</summary>
+    public void NotifyRealtimeDockHandleOpacity(int percent) =>
+        RealtimeDockHandleOpacityChanged?.Invoke(this, percent);
+
+    /// <summary>Raised when the custom 即時翻譯 modes change, once the change is in the file.</summary>
+    public event EventHandler? RealtimeProfilesChanged;
+
+    /// <summary>
+    /// Stores the custom 即時翻譯 modes: the whole list as it should now be, in order — see
+    /// <see cref="RealtimeSettings.SetProfiles"/>.
+    /// </summary>
+    /// <returns>Whether anything changed, and so was saved and announced.</returns>
+    public bool UpdateRealtimeProfiles(IEnumerable<RealtimeProfile> profiles)
+    {
+        if (!Current.Realtime.SetProfiles(profiles)) return false;
+        Save();
+        RealtimeProfilesChanged?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
+
+    /// <summary>Raised when the kept 即時翻譯 framings change.</summary>
+    public event EventHandler? RealtimeFramingChanged;
+
+    /// <summary>
+    /// Stores the kept 即時翻譯 framings: the whole list as it should now be — see
+    /// <see cref="RealtimeSettings.SetFramingPresets"/>.
+    /// </summary>
+    /// <returns>Whether anything changed, and so was saved and announced.</returns>
+    public bool UpdateRealtimeFramingPresets(
+        IEnumerable<RealtimeFramingPreset> presets, IEnumerable<string>? skipped = null)
+    {
+        if (!Current.Realtime.SetFramingPresets(presets, skipped)) return false;
+        Save();
+        RealtimeFramingChanged?.Invoke(this, EventArgs.Empty);
+        return true;
+    }
 
     /// <summary>Stores which services the menus leave out.</summary>
     /// <returns>Whether anything changed, and so was saved.</returns>

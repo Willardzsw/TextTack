@@ -363,68 +363,167 @@ public class SettingsParsingTests
         Assert.Equal("secret", settings.ApiKey);
     }
 
-    /// <summary>
-    /// A settings file written before the edit layer remembered its trays opens the way it behaved.
-    /// </summary>
-    /// <remarks>
-    /// The two values were hard-coded at the draw site until they moved here, so the defaults are
-    /// not a fresh opinion — they are the behaviour every existing file already has, and a file that
-    /// has never said otherwise has to keep getting it.
-    /// </remarks>
+    /// <summary>A settings file that has never said draws its blocks on 標準, written across, and has no modes of its own.</summary>
     [Fact]
-    public void ASettingsFileWithoutBlockDefaults_DrawsBlocksTheWayTheDrawSiteUsedTo()
+    public void ASettingsFileWithoutBlockDefaults_DrawsBlocksOnStandard()
     {
         var settings = SettingsService.Parse("{}");
 
-        Assert.Equal(RealtimeBlockMode.Subtitle, settings.Realtime.BlockMode);
+        Assert.Equal(RealtimePresets.StandardId, settings.Realtime.NewBlockProfile);
         Assert.Equal(RealtimeTextOrientation.Horizontal, settings.Realtime.TextOrientation);
-        Assert.Equal(RealtimeBlockMode.Subtitle, new RealtimeSettings().BlockMode);
+        Assert.Empty(settings.Realtime.Profiles);
+        Assert.Equal(RealtimePresets.StandardId, new RealtimeSettings().NewBlockProfile);
         Assert.Equal(RealtimeTextOrientation.Horizontal, new RealtimeSettings().TextOrientation);
+        Assert.Empty(new RealtimeSettings().Profiles);
     }
 
     /// <summary>
-    /// What the trays were last set to survives the file, as a name rather than an ordinal.
+    /// The mode a file from 2.12.0 or earlier holds is not carried over, nor the one this branch
+    /// wrote before modes had ids: both open on 標準.
     /// </summary>
     /// <remarks>
-    /// An ordinal would be the wrong format for the same reason it is wrong for the capture layout
-    /// mode: 字幕 and 遊戲 are unlikely to be the last two answers, and the day a third arrives every
-    /// stored number means something else. The round trip is what proves the press actually keeps.
+    /// The 2.12.0 file says 字幕 for nearly everyone, and only because 字幕 was the default of the
+    /// two there were. Read as a choice, it would keep every one of them off the mode that is now the
+    /// one to start from — see <see cref="RealtimeSettings.NewBlockProfile"/>. NewBlockMode was never
+    /// released. The direction beside them was a choice, and is kept.
     /// </remarks>
     [Theory]
-    [InlineData(RealtimeBlockMode.Subtitle, RealtimeTextOrientation.Horizontal)]
-    [InlineData(RealtimeBlockMode.Subtitle, RealtimeTextOrientation.Vertical)]
-    [InlineData(RealtimeBlockMode.Panel, RealtimeTextOrientation.Horizontal)]
-    [InlineData(RealtimeBlockMode.Panel, RealtimeTextOrientation.Vertical)]
-    public void BlockDefaults_RoundTripThroughTheFileByName(
-        RealtimeBlockMode mode, RealtimeTextOrientation orientation)
+    [InlineData("BlockMode", "Subtitle")]
+    [InlineData("BlockMode", "Panel")]
+    [InlineData("NewBlockMode", "Subtitle")]
+    [InlineData("NewBlockMode", "Panel")]
+    public void TheModeAnOlderFileHolds_IsNotReadAsAChoice(string key, string mode)
+    {
+        var settings = SettingsService.Parse(
+            "{\"Realtime\":{\"" + key + "\":\"" + mode + "\",\"TextOrientation\":\"Vertical\"}}");
+
+        Assert.Equal(RealtimePresets.StandardId, settings.Realtime.NewBlockProfile);
+        Assert.Equal(RealtimeTextOrientation.Vertical, settings.Realtime.TextOrientation);
+        Assert.DoesNotContain("NewBlockMode", SettingsService.Serialize(settings));
+    }
+
+    /// <summary>What a block was last set to survives the file: the mode by id, the direction by name.</summary>
+    [Theory]
+    [InlineData(RealtimePresets.SubtitleId, RealtimeTextOrientation.Horizontal)]
+    [InlineData(RealtimePresets.SubtitleId, RealtimeTextOrientation.Vertical)]
+    [InlineData(RealtimePresets.InterfaceId, RealtimeTextOrientation.Horizontal)]
+    [InlineData(RealtimePresets.StandardId, RealtimeTextOrientation.Vertical)]
+    public void BlockDefaults_RoundTripThroughTheFile(string profile, RealtimeTextOrientation orientation)
     {
         var written = new AppSettings();
-        written.Realtime.BlockMode = mode;
+        written.Realtime.NewBlockProfile = profile;
         written.Realtime.TextOrientation = orientation;
 
         var json = SettingsService.Serialize(written);
-        Assert.Contains(mode.ToString(), json);
         Assert.Contains(orientation.ToString(), json);
 
         var reloaded = SettingsService.Parse(json);
-        Assert.Equal(mode, reloaded.Realtime.BlockMode);
+        Assert.Equal(profile, reloaded.Realtime.NewBlockProfile);
         Assert.Equal(orientation, reloaded.Realtime.TextOrientation);
     }
 
-    /// <summary>A name this build cannot read costs that field and nothing else.</summary>
+    /// <summary>A custom mode as the last one chosen survives the file with its own values.</summary>
     [Fact]
-    public void ABlockDefaultThisBuildCannotRead_OpensOnTheDefaultAndCostsNothingElse()
+    public void CustomModes_RoundTripThroughTheFile()
+    {
+        var written = new AppSettings();
+        var mine = RealtimeProfile.CreateCustom(RealtimePresets.SubtitleId, "Visual novels");
+        mine.SettleSeconds = 0.45;
+        mine.DetectorPercent = RealtimePresets.Automatic;
+        var chat = RealtimeProfile.CreateCustom(RealtimePresets.InterfaceId, "Chat");
+        chat.SentenceMerge = RealtimeSentenceMerge.None;
+        written.Realtime.Profiles = [mine, chat];
+        written.Realtime.NewBlockProfile = mine.Id;
+
+        var reloaded = SettingsService.Parse(SettingsService.Serialize(written)).Realtime;
+
+        Assert.Equal(2, reloaded.Profiles.Count);
+        var read = reloaded.Profiles[0];
+        Assert.Equal(mine.Id, read.Id);
+        Assert.Equal("Visual novels", read.Name);
+        Assert.Equal(RealtimePresets.SubtitleId, read.BasedOn);
+        Assert.Equal(0.45, read.SettleSeconds);
+        Assert.Equal(RealtimePresets.Automatic, read.DetectorPercent);
+        // Unset stays unset — it follows the preset rather than a copy of what the preset was.
+        Assert.Null(read.SentenceMerge);
+        Assert.Null(read.ConfidencePercent);
+        Assert.Equal(mine.Id, reloaded.NewBlockProfileOrStandard());
+        Assert.Equal("Chat", reloaded.Profiles[1].Name);
+        Assert.Equal(RealtimeSentenceMerge.None, reloaded.Profiles[1].SentenceMerge);
+        Assert.Equal(RealtimeMerge.Lines, reloaded.ResolveProfile(chat.Id).Merge);
+    }
+
+    /// <summary>
+    /// 分行處理 and 合併傾向, which 語句合併 replaced before any build with modes was released, are
+    /// not read: a mode written with them follows its preset's 語句合併.
+    /// </summary>
+    [Fact]
+    public void TheReplacedLayoutValues_AreNotRead()
+    {
+        var settings = SettingsService.Parse(
+            """
+            {"Realtime":{"Profiles":[{"Id":"a","Name":"A","BasedOn":"standard","Layout":"items","MergeTendency":5,"ClearAfterEmptyReads":1}]}}
+            """);
+
+        var stored = settings.Realtime.Profiles.Single();
+        Assert.Null(stored.SentenceMerge);
+        Assert.Equal(1, stored.ClearAfterEmptyReads);
+        Assert.Equal(ResolvedProfile.Standard with { Id = "a", ClearAfterEmptyReads = 1 }, settings.Realtime.ResolveProfile("a"));
+    }
+
+    /// <summary>
+    /// A block default naming a mode that has since been deleted opens on 標準, and so does every
+    /// block still on it.
+    /// </summary>
+    [Fact]
+    public void ADeletedMode_IsReadAsStandard()
+    {
+        var settings = SettingsService.Parse(
+            """{"Realtime":{"NewBlockProfile":"0123456789abcdef0123456789abcdef","Profiles":[]}}""");
+
+        Assert.Equal("0123456789abcdef0123456789abcdef", settings.Realtime.NewBlockProfile);
+        Assert.Equal(RealtimePresets.StandardId, settings.Realtime.NewBlockProfileOrStandard());
+        Assert.Same(ResolvedProfile.Standard, settings.Realtime.ResolveProfile(settings.Realtime.NewBlockProfile));
+    }
+
+    /// <summary>A choice this build cannot read costs that value only; the mode follows its preset there.</summary>
+    [Fact]
+    public void AModeValueThisBuildCannotRead_FollowsThePresetAndCostsNothingElse()
     {
         var settings = SettingsService.Parse(
             """
             {"ApiKey":"secret",
-             "Realtime":{"BlockMode":"Webtoon","TextOrientation":"Vertical","ScrimOpacity":12}}
+             "Realtime":{"TextOrientation":"Vertical","ScrimOpacity":12,
+               "Profiles":[{"Id":"a","Name":"A","BasedOn":"interface","ReadTiming":"later","ClearAfterEmptyReads":1},
+                           {"Id":"b","Name":"B","BasedOn":"subtitle"}]}}
             """);
 
-        Assert.Equal(RealtimeBlockMode.Subtitle, settings.Realtime.BlockMode);
-        Assert.Equal(RealtimeTextOrientation.Vertical, settings.Realtime.TextOrientation);
-        Assert.Equal(12, settings.Realtime.ScrimOpacity);
+        var realtime = settings.Realtime;
+        Assert.Equal(2, realtime.Profiles.Count);
+        var resolved = realtime.ResolveProfile("a");
+        Assert.Equal(RealtimeBlockMode.Panel, resolved.Layout);
+        // ReadTiming is no longer a value: the mode waits as 遊戲介面・聊天室 does.
+        Assert.Equal(RealtimeReadTiming.SettleThenRead, resolved.Timing);
+        Assert.Equal(1, resolved.ClearAfterEmptyReads);
+        Assert.Equal(RealtimeTextOrientation.Vertical, realtime.TextOrientation);
+        Assert.Equal(12, realtime.ScrimOpacity);
         Assert.Equal("secret", settings.ApiKey);
+    }
+
+    /// <summary>A value of the wrong type costs the one mode it is in, not every mode the user made.</summary>
+    [Fact]
+    public void AModeThatCannotBeRead_CostsOnlyItself()
+    {
+        var settings = SettingsService.Parse(
+            """
+            {"Realtime":{"Profiles":[{"Id":"a","Name":"A","SettleSeconds":"lots"},
+                                     {"Id":"b","Name":"B","SettleSeconds":0.3},
+                                     42,
+                                     null]}}
+            """);
+
+        Assert.Equal(new[] { "b" }, settings.Realtime.Profiles.Select(profile => profile.Id));
+        Assert.Equal(0.3, settings.Realtime.Profiles[0].SettleSeconds);
     }
 
     /// <summary>
@@ -618,7 +717,6 @@ public class SettingsParsingTests
             },
             Realtime =
             {
-                GuidanceExpanded = false,
                 TargetLanguage = "JA",
                 Provider = TranslationProvider.OpenAI,
                 CaptureMode = RealtimeCaptureMode.Window,
@@ -647,7 +745,6 @@ public class SettingsParsingTests
         Assert.True(settings.AutoTranslateAfterSelection);
         Assert.True(settings.SaveScreenshotToDisk);
         Assert.Equal(@"D:\shots", settings.ScreenshotSavePath);
-        Assert.False(settings.Realtime.GuidanceExpanded);
         Assert.False(settings.TranslationWindowHotkeyEnabled);
         Assert.Equal(5u, settings.RealtimePauseHotkeyModifiers);
         Assert.Equal(0x44u, settings.RealtimePauseHotkeyVirtualKey);
@@ -828,14 +925,19 @@ public class SettingsParsingTests
         Assert.Equal("Ctrl+Alt+Q", existing.QuickLookupHotkeyDisplay);
     }
 
-    // Expanded on a file written before the setting existed: someone who has never been shown the
-    // framing guidance must not have it folded away on their behalf.
-    [Fact]
-    public void MissingRealtimeGuidanceSetting_StartsExpanded()
+    // 2.12.0 wrote whether the edit layer's guidance plate was folded away. The plate is gone; a file
+    // that still says so reads as any other, and the key is not written back.
+    [Theory]
+    [InlineData("true")]
+    [InlineData("false")]
+    public void TheGuidanceStateAnOlderFileHolds_IsReadPastAndDropped(string expanded)
     {
-        var settings = SettingsService.Parse("""{"Theme":"Light"}""");
+        var settings = SettingsService.Parse(
+            "{\"Theme\":\"Light\",\"Realtime\":{\"GuidanceExpanded\":" + expanded + ",\"TargetLanguage\":\"JA\"}}");
 
-        Assert.True(settings.Realtime.GuidanceExpanded);
+        Assert.Equal("Light", settings.Theme);
+        Assert.Equal("JA", settings.Realtime.TargetLanguage);
+        Assert.DoesNotContain("GuidanceExpanded", SettingsService.Serialize(settings));
     }
 
     /// <summary>

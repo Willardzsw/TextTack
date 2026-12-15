@@ -46,7 +46,7 @@ internal sealed class RealtimeRegionState
     /// region was scanned at and the rate it was re-examined at.</para>
     ///
     /// <para>150ms, down from 250ms. The floor is the capture backend's own readback throttle
-    /// (<c>MaxFrameAge</c>, 120ms): polling faster than frames are read back means two polls in a
+    /// (<c>MaxFrameAge</c>, 60ms): polling faster than frames are read back means two polls in a
     /// row see the same pixels, which reads as "the picture has settled" and quietly disables the
     /// wait below. What the change buys is the one thing that was pure latency — a line that changes
     /// inside the watched strips is noticed up to 100ms sooner and confirmed 100ms sooner after
@@ -169,6 +169,40 @@ internal sealed class RealtimeRegionState
     public const int EmptyPassesBeforeClearing = 2;
 
     /// <summary>
+    /// How long a translation is left up after its text read empty, while nothing has been read
+    /// since and <see cref="EmptyPassesBeforeClearing"/> has not yet been met. After this it is taken
+    /// down anyway, at the first still poll — see <see cref="TakeHeldOverlayExpiry"/>. Counted from
+    /// when the empty reading finished, so a pause is held over for this and the time it took.
+    /// </summary>
+    /// <remarks>
+    /// <para>The passes after the first empty one wait for the picture to change, like every other
+    /// read, and a reading that came back empty records the frame it read. On a still page the
+    /// second pass therefore never came, and at any count above one a line that had gone kept its
+    /// translation up until something else on screen moved — for good, on a paused game or a page.
+    /// </para>
+    ///
+    /// <para>Fixed by time and not by owing the next pass at once, which was tried first and did
+    /// clear a still page a poll after the empty reading. But the same still poll is how the pause
+    /// between two lines of a dialogue box looks, and there the early clear also gave up the
+    /// strips the next line appears in: the region went back to searching, which waits a poll for
+    /// the picture to settle and asks the gate first, and the next line was read a poll later than
+    /// it had been. A poll is 150ms, and that is felt. Taking the translation down is all this
+    /// does — the region goes on watching, waiting and reading exactly as if it were still up, so
+    /// no line is read a poll later and no reading is added.</para>
+    ///
+    /// <para>One second, against what a still pause between lines is measured to last. A name
+    /// plate shown before its line is typed held 300ms; over every staged session logged, the next
+    /// line came within 4 polls (600ms) of an empty reading in all 760 cases where it came at all
+    /// before the stage's own blank of two seconds or more. A pause shorter than this is held over
+    /// exactly as before; a box left empty longer than this is the stale translation being fixed.
+    /// A picture that keeps moving never reaches it — the second empty pass comes first.</para>
+    /// </remarks>
+    public static readonly TimeSpan LongestHoldOverStillPicture = TimeSpan.FromSeconds(1);
+
+    /// <inheritdoc cref="LongestHoldOverStillPicture"/>
+    public static readonly int LongestHoldPolls = PollsIn(LongestHoldOverStillPicture);
+
+    /// <summary>
     /// How long a still picture is left alone after a pass over it failed, before it is read again;
     /// doubled with each failure in a row, up to <see cref="LongestWaitAfterFailure"/>.
     /// </summary>
@@ -208,11 +242,38 @@ internal sealed class RealtimeRegionState
     private int _pollsSinceFullScan;
     private int _pollsSinceLook;
     private int _emptyPasses;
+    // See TakeHeldOverlayExpiry: polls since the last reading, whether the poll just examined was
+    // still and asked for nothing, and whether the translation held up since the last reading that
+    // found text has already been taken down.
+    private int _pollsSinceReading;
+    private bool _stillPoll;
+    private bool _holdExpired;
     // The whole region as it was when a pass over it last failed, how many have failed in a row,
     // and polls since; null and 0 when the last pass did not fail.
     private FrameFingerprint? _failedOn;
     private int _failures;
     private int _pollsSinceFailure;
+
+    // The sentence-end zones (see BuildEndZones): where they are, what they showed when the region
+    // was last recorded, what they showed at the previous poll, and how many reads they may still
+    // ask for before a reading is taken again.
+    private IReadOnlyList<Rectangle> _endZones = NoBands;
+    private FrameFingerprint? _endsRecorded;
+    private FrameFingerprint? _endsLastPoll;
+    private int _endReadsLeft;
+
+    /// <summary>
+    /// How many reads the sentence-end zones may ask for after a reading was taken.
+    /// </summary>
+    /// <remarks>
+    /// A change there that was read and not taken costs one; a reading that is taken gives them
+    /// back. Two: one for the ending, and one spare for an ending that settles twice before a reading
+    /// is taken (a closing quote, then its full stop a poll later). No more, because anything that
+    /// keeps the zones changing without being text — a blinking prompt, a video behind a subtitle —
+    /// must not buy a read on every poll it holds still for. Confirming a short ending once it is
+    /// read is <see cref="DialogueReadingTracker"/>'s, and is not counted here.
+    /// </remarks>
+    public const int EndReadsPerChange = 2;
 
     // Which way this region's text runs, for the one decision in this type that turns with it.
     private readonly RealtimeTextOrientation _orientation;
@@ -224,9 +285,20 @@ internal sealed class RealtimeRegionState
     /// bands are grown — see <see cref="BuildBands"/>. Horizontal by default so the many tests that
     /// exercise the timing rules do not each have to answer a question they are not about.
     /// </param>
+    /// <param name="clearAfterEmptyReads">
+    /// 譯文保留: how many passes in a row must find nothing before the overlay is cleared —
+    /// <see cref="EmptyPassesBeforeClearing"/> unless the block's mode says otherwise.
+    /// </param>
     public RealtimeRegionState(
-        RealtimeTextOrientation orientation = RealtimeTextOrientation.Horizontal) =>
+        RealtimeTextOrientation orientation = RealtimeTextOrientation.Horizontal,
+        int clearAfterEmptyReads = EmptyPassesBeforeClearing)
+    {
         _orientation = orientation;
+        _clearAfterEmptyReads = Math.Max(1, clearAfterEmptyReads);
+    }
+
+    // See EmptyPassesBeforeClearing; this block's own figure.
+    private readonly int _clearAfterEmptyReads;
 
     /// <summary>
     /// What the region shows, one entry per line, each with the score it was read at — so a later
@@ -253,6 +325,28 @@ internal sealed class RealtimeRegionState
 
     /// <summary>True once a pass has found text and the state is watching its strips.</summary>
     public bool IsWatchingText => _watchBands.Count > 0;
+
+    /// <summary>
+    /// What a block in 自動 last read as: 字幕 while its latest reading held a passage, 面板 once
+    /// one held none.
+    /// </summary>
+    /// <remarks>
+    /// <para>自動 answers group by group, but two things are decided for the block as a whole and
+    /// before the frame is read: what size the detector is handed, and whether a change is read at
+    /// once and then settled or left a poll to finish. Both follow what the block was last seen to
+    /// hold, which is the best statement there is about what it holds now — a dialogue box between
+    /// two lines is still a dialogue box.</para>
+    ///
+    /// <para>Kept through an empty reading, for that reason, and through <see cref="Invalidate"/>.
+    /// Starts on 字幕: its detector size is the more accurate of the two on either kind of text
+    /// (see <see cref="RealtimeDetectorSize.StripFraction"/>), so the first reading, which is the
+    /// one this is decided from, is the careful one.</para>
+    /// </remarks>
+    public RealtimeBlockMode AutoReadsAs { get; set; } = RealtimeBlockMode.Subtitle;
+
+    /// <summary>The mode a block is read as right now: its own, or what 自動 last made of it.</summary>
+    public RealtimeBlockMode ReadsAs(RealtimeBlockMode mode) =>
+        mode == RealtimeBlockMode.Auto ? AutoReadsAs : mode;
 
     /// <summary>
     /// Whether this pass is reading a picture the last pass already read.
@@ -282,6 +376,12 @@ internal sealed class RealtimeRegionState
     public bool SamePictureAsRead { get; private set; }
 
     /// <summary>
+    /// Whether this poll asks for a read because a sentence-end zone changed and settled — see
+    /// <see cref="BuildEndZones"/>. For the log, so those reads can be counted apart.
+    /// </summary>
+    public bool ReadForEnding { get; private set; }
+
+    /// <summary>
     /// What the last pass read, for a second reading of the same picture to be weighed against.
     /// </summary>
     /// <remarks>
@@ -298,16 +398,30 @@ internal sealed class RealtimeRegionState
     /// Whether enough passes have found nothing that the overlay really should be emptied — see
     /// <see cref="EmptyPassesBeforeClearing"/>.
     /// </summary>
-    public bool ShouldClearOverlay => _emptyPasses >= EmptyPassesBeforeClearing;
+    public bool ShouldClearOverlay => _emptyPasses >= _clearAfterEmptyReads;
 
     /// <param name="capture">
     /// Summarises the current frame over the given sub-rectangles, or the whole region when passed
     /// null. Taken as a delegate so this class never touches a bitmap, and so a test can drive the
     /// policy with fingerprints it builds by hand.
     /// </param>
+    /// <param name="captureEnds">
+    /// Summarises the current frame over the sentence-end zones — see
+    /// <see cref="FrameFingerprint.CaptureEnds"/>. Null leaves the zones unwatched.
+    /// </param>
     /// <returns>Whether the frame should be recognised now.</returns>
-    public bool Observe(Func<IReadOnlyList<Rectangle>?, FrameFingerprint> capture, bool dialogue = false) =>
-        Examine(capture, dialogue) != RealtimeReadReason.Nothing;
+    /// <param name="textSettlePolls">
+    /// 等文字停下: the most polls a change inside the watched text is waited out before it is read.
+    /// Null is the rule each way of reading has — none for a passage, which is confirmed after
+    /// instead, and <see cref="MaxTextUnsettledPolls"/> otherwise. Whole-region changes, before any
+    /// text is watched, wait <see cref="MaxUnsettledPolls"/> either way.
+    /// </param>
+    public bool Observe(
+        Func<IReadOnlyList<Rectangle>?, FrameFingerprint> capture,
+        bool dialogue = false,
+        Func<IReadOnlyList<Rectangle>, FrameFingerprint>? captureEnds = null,
+        int? textSettlePolls = null) =>
+        Examine(capture, dialogue, captureEnds, textSettlePolls) != RealtimeReadReason.Nothing;
 
     /// <summary>The same decision, and what made it — see <see cref="RealtimeReadReason"/>.</summary>
     /// <remarks>
@@ -318,20 +432,61 @@ internal sealed class RealtimeRegionState
     /// </remarks>
     /// <inheritdoc cref="Observe" path="/param"/>
     public RealtimeReadReason Examine(
-        Func<IReadOnlyList<Rectangle>?, FrameFingerprint> capture, bool dialogue = false)
+        Func<IReadOnlyList<Rectangle>?, FrameFingerprint> capture,
+        bool dialogue = false,
+        Func<IReadOnlyList<Rectangle>, FrameFingerprint>? captureEnds = null,
+        int? textSettlePolls = null)
     {
         _pollsSinceLook++;
+        _pollsSinceReading++;
+        _stillPoll = false;
+        TextStillSinceRead = false;
         if (WaitingAfterFailure(capture)) return RealtimeReadReason.Nothing;
-        var reason = Decide(capture, dialogue);
+        var reason = Decide(capture, dialogue, captureEnds, textSettlePolls);
         // Whatever the pass then makes of it, the region has been handed to the reader — which is
         // all the idle scan counts, so that the poll it forces cannot be forced again by the next.
         if (reason != RealtimeReadReason.Nothing) _pollsSinceLook = 0;
+        // Not while a change is being waited out: that is a line arriving, and it is read a poll
+        // from now — taking its predecessor down first would only make it blink.
+        _stillPoll = reason == RealtimeReadReason.Nothing && _unsettledPolls == 0;
         return reason;
+    }
+
+    /// <summary>
+    /// Whether the last <see cref="Examine"/> found the text read last unchanged: neither its strips
+    /// nor anything after its lines' ends have moved since. What says a line held back while it was
+    /// typed out has stopped — see <see cref="RealtimeTypingHold"/>.
+    /// </summary>
+    public bool TextStillSinceRead { get; private set; }
+
+    /// <summary>
+    /// Whether the translation still up after an empty reading should be taken down now, because
+    /// <see cref="LongestHoldOverStillPicture"/> has passed with nothing read since and this poll is
+    /// still; true once per line gone, so the caller clears the overlay once.
+    /// </summary>
+    /// <remarks>
+    /// Asked after an <see cref="Examine"/> that asked for nothing, and only then: a poll that reads
+    /// lets the reading decide, as it always did. Nothing else here is touched — the strips stay
+    /// watched and the empty passes counted, so every later poll decides what it would have decided
+    /// with the translation still up, and the next line is read when it always was. Never with one
+    /// empty pass to clear on (<see cref="ShouldClearOverlay"/> is then already true), nor before
+    /// any text has been read.
+    /// </remarks>
+    public bool TakeHeldOverlayExpiry()
+    {
+        if (!_stillPoll || _holdExpired || _emptyPasses == 0 || ShouldClearOverlay || !IsWatchingText)
+            return false;
+        if (_pollsSinceReading < LongestHoldPolls) return false;
+        _holdExpired = true;
+        return true;
     }
 
     /// <inheritdoc cref="Examine"/>
     private RealtimeReadReason Decide(
-        Func<IReadOnlyList<Rectangle>?, FrameFingerprint> capture, bool dialogue)
+        Func<IReadOnlyList<Rectangle>?, FrameFingerprint> capture,
+        bool dialogue,
+        Func<IReadOnlyList<Rectangle>, FrameFingerprint>? captureEnds,
+        int? textSettlePolls)
     {
         var current = capture(IsWatchingText ? _watchBands : null);
 
@@ -342,12 +497,23 @@ internal sealed class RealtimeRegionState
         bool Changed(FrameFingerprint? previous) =>
             IsWatchingText ? current.Differs(previous) : current.DiffersLocally(previous);
 
+        // The sentence-end zones: whether anything was added after a line since it was recorded,
+        // and whether that has stopped changing since the previous poll — see BuildEndZones.
+        var ends = captureEnds is not null && _endZones.Count > 0 ? captureEnds(_endZones) : null;
+        var endsMoved = ends is not null && ends.DiffersInAnyCell(_endsRecorded);
+        var endsSettled = endsMoved && !ends!.DiffersInAnyCell(_endsLastPoll);
+        _endsLastPoll = ends;
+        TextStillSinceRead = IsWatchingText && !endsMoved && !Changed(_rendered);
+
         ReadingAgain = false;
         SamePictureAsRead = false;
-        // A panel only ever confirms where a box moved, and only over a still picture: while the
-        // pixels are changing its own settle-then-read rule already supplies the second reading,
-        // and jumping ahead of it would change the panel's timing for every scroll.
-        var confirms = dialogue || (Dialogue.HasPendingPlacement && !Changed(_rendered));
+        ReadForEnding = false;
+        // A panel only confirms over a still picture, and only where something is pending — a box
+        // that moved, or a longer ending read once: while the pixels are changing its own
+        // settle-then-read rule already supplies the second reading, and jumping ahead of it would
+        // change the panel's timing for every scroll.
+        var confirms = dialogue ||
+            ((Dialogue.HasPendingPlacement || Dialogue.HasPendingEnding) && !Changed(_rendered));
         if (confirms && Dialogue.TryTakeConfirmation())
         {
             // The confirmation pass is asked for without looking at the picture, so whether it IS
@@ -355,7 +521,10 @@ internal sealed class RealtimeRegionState
             // moment would have the previous page's reading merged into the new one's — and the
             // reader would be shown a sentence that is no longer on screen.
             ReadingAgain = LastRead.Count > 0 && !Changed(_rendered);
-            SamePictureAsRead = ReadingAgain && capture(null).IsIdenticalTo(_recognised);
+            // Not when a line has grown past its end since: that is a glyph too small for the whole
+            // region's print to see (measured: a 。 moves no cell of it past the tolerance), and
+            // reusing the last reading is how a sentence lost its full stop for good.
+            SamePictureAsRead = ReadingAgain && !endsMoved && capture(null).IsIdenticalTo(_recognised);
             return RealtimeReadReason.TextChanged;
         }
 
@@ -366,7 +535,9 @@ internal sealed class RealtimeRegionState
             // Changed, and not yet the same twice running. Give it a poll to settle so a line that
             // is still fading in is read once it has arrived — but only up to the cap, or content
             // that never holds still would never be read at all.
-            var cap = IsWatchingText ? (dialogue ? 0 : MaxTextUnsettledPolls) : MaxUnsettledPolls;
+            var cap = IsWatchingText
+                ? textSettlePolls ?? (dialogue ? 0 : MaxTextUnsettledPolls)
+                : MaxUnsettledPolls;
             if (Changed(_pending) && _unsettledPolls < cap)
             {
                 _pending = current;
@@ -384,6 +555,20 @@ internal sealed class RealtimeRegionState
 
         _pending = current;
         _unsettledPolls = 0;
+
+        // Something was added after a line and has stopped changing: the last glyph or full stop of
+        // a sentence typed out after the read that caught it. Nothing else here can see it — it is
+        // outside the strips, a few cells of the whole region, and a single 。 does not move any of
+        // them past the tolerance — so without this the line keeps its short ending for as long as
+        // it is up. Only once settled, so a line still being typed or a video behind it is left to
+        // the paths above, and only while the budget lasts.
+        if (endsSettled && _endReadsLeft > 0)
+        {
+            _endReadsLeft--;
+            ReadForEnding = true;
+            Dialogue.ObservePixelChange();
+            return RealtimeReadReason.TextChanged;
+        }
 
         // Nothing known is being watched, and nothing changed — the idle path, and the one that has
         // to stay free: an untouched region costs a grab and a fingerprint, and nothing else. The
@@ -529,19 +714,31 @@ internal sealed class RealtimeRegionState
     /// The same, told what each line says and how well each was read — which is what the pass itself
     /// knows and what <see cref="RealtimeReadingMerge"/> needs back on the next pass.
     /// </summary>
+    /// <param name="endZones">
+    /// The sentence-end zones of this reading — see <see cref="BuildEndZones"/>. Null or empty with
+    /// text found leaves no zones to watch; with no text found the previous ones are kept, as the
+    /// strips are.
+    /// </param>
+    /// <param name="captureEnds">Summarises the frame over those zones; null leaves them unwatched.</param>
     public void MarkRendered(
         IReadOnlyList<Rectangle> textBounds,
         Func<IReadOnlyList<Rectangle>?, FrameFingerprint> capture,
-        IReadOnlyList<RenderedLine> lines)
+        IReadOnlyList<RenderedLine> lines,
+        IReadOnlyList<Rectangle>? endZones = null,
+        Func<IReadOnlyList<Rectangle>, FrameFingerprint>? captureEnds = null)
     {
+        _pollsSinceReading = 0;
         if (textBounds.Count > 0)
         {
             _emptyPasses = 0;
+            _holdExpired = false;
             _watchBands = BuildBands(textBounds);
+            _endZones = endZones ?? NoBands;
         }
-        else if (++_emptyPasses >= EmptyPassesBeforeClearing)
+        else if (++_emptyPasses >= _clearAfterEmptyReads)
         {
             _watchBands = NoBands;
+            _endZones = NoBands;
         }
 
         _renderedFull = capture(null);
@@ -550,10 +747,20 @@ internal sealed class RealtimeRegionState
         _pending = _rendered;
         _unsettledPolls = 0;
         _pollsSinceFullScan = 0;
+        RecordEnds(captureEnds);
+        var text = string.Join('\n', lines.Select(line => line.Text));
+        // A reading was taken, so the sentence-end zones may ask again — see EndReadsPerChange.
+        if (text != RenderedText) _endReadsLeft = EndReadsPerChange;
         RenderedLines = lines;
-        RenderedText = string.Join('\n', lines.Select(line => line.Text));
+        RenderedText = text;
         RenderedConfidence = WeightedConfidence(lines);
         ClearFailure();
+    }
+
+    private void RecordEnds(Func<IReadOnlyList<Rectangle>, FrameFingerprint>? captureEnds)
+    {
+        _endsRecorded = captureEnds is not null && _endZones.Count > 0 ? captureEnds(_endZones) : null;
+        _endsLastPoll = _endsRecorded;
     }
 
     /// <summary>
@@ -572,13 +779,16 @@ internal sealed class RealtimeRegionState
     /// of the size, which is not the same claim, and the idle scan in <see cref="IdleScan"/> exists
     /// to come back and read it properly.
     /// </remarks>
-    public void MarkScanned(Func<IReadOnlyList<Rectangle>?, FrameFingerprint> capture)
+    public void MarkScanned(
+        Func<IReadOnlyList<Rectangle>?, FrameFingerprint> capture,
+        Func<IReadOnlyList<Rectangle>, FrameFingerprint>? captureEnds = null)
     {
         _renderedFull = capture(null);
         _rendered = IsWatchingText ? capture(_watchBands) : _renderedFull;
         _pending = _rendered;
         _unsettledPolls = 0;
         _pollsSinceFullScan = 0;
+        RecordEnds(captureEnds);
         ClearFailure();
     }
 
@@ -668,5 +878,82 @@ internal sealed class RealtimeRegionState
 
         // Every recognised line was degenerate — treat that as having found nothing to watch.
         return bands.Count > 0 ? bands : NoBands;
+    }
+
+    /// <summary>
+    /// How far the sentence-end zones reach, in line heights (column widths, written down the page).
+    /// </summary>
+    /// <remarks>
+    /// Three along: the last one to three characters of a sentence, which is what a read taken while
+    /// it was being typed out loses (measured on the typing stage: 1–3 characters in all but a
+    /// handful of the endings lost). Across, the zone after a line is the line itself; the zone for
+    /// an ending that wrapped is one and a half lines deep, because the next line's glyphs sit a
+    /// line pitch down — 49px for 34px text on the stage — and a lone 。 wrapped onto it lies in the
+    /// lower half of that line, which a zone one line deep did not reach (no cell moved at all).
+    /// </remarks>
+    private const double EndZoneLength = 3;
+
+    /// <inheritdoc cref="EndZoneLength"/>
+    private const double WrapZoneDepth = 1.5;
+
+    /// <summary>
+    /// The small zones where a line that was read too early would carry on: just past the end of
+    /// each block's last line, and at the start of the line after it.
+    /// </summary>
+    /// <remarks>
+    /// <para>The strips (<see cref="BuildBands"/>) reach only a few pixels past the end of a line,
+    /// and a whole-region print shares one full stop across a grid of hundreds of cells — measured
+    /// on the typing stage, 。, 」 and ！ added to a finished line moved no cell of the whole region
+    /// past the tolerance, so neither the rescan nor the idle scan ever came back for them. These
+    /// zones are compared cell by cell instead (<see cref="FrameFingerprint.DiffersInAnyCell"/>).</para>
+    ///
+    /// <para>Written across, the last line is the lowest one and it carries on to its right, or
+    /// wraps to below the block's left edge. Written down the page, the last column is the leftmost;
+    /// it carries on below itself, or wraps to the top of the column to its left. Anything outside
+    /// <paramref name="frame"/> is cut off, and a zone with nothing left is not watched.</para>
+    /// </remarks>
+    /// <param name="blocks">The blocks as read, in region coordinates.</param>
+    /// <param name="frame">The region's size.</param>
+    public static IReadOnlyList<Rectangle> BuildEndZones(
+        IReadOnlyList<OcrTextBlock> blocks, Size frame, RealtimeTextOrientation orientation)
+    {
+        var bounds = new Rectangle(Point.Empty, frame);
+        var zones = new List<Rectangle>(blocks.Count * 2);
+        foreach (var block in blocks)
+        {
+            var lines = block.Lines.Where(r => r.Width > 0 && r.Height > 0).ToList();
+            var box = block.Bounds;
+            // A block that came without its lines is one line: itself.
+            if (lines.Count == 0)
+            {
+                if (box.Width <= 0 || box.Height <= 0) continue;
+                lines.Add(box);
+            }
+
+            if (orientation == RealtimeTextOrientation.Vertical)
+            {
+                var last = lines.MinBy(r => r.Left);
+                var width = last.Width;
+                Add(last.Left, last.Bottom, width, width * EndZoneLength);
+                Add(last.Left - width * WrapZoneDepth, box.Top, width * WrapZoneDepth, width * EndZoneLength);
+            }
+            else
+            {
+                var last = lines.MaxBy(r => r.Bottom);
+                var height = last.Height;
+                Add(last.Right, last.Top, height * EndZoneLength, height);
+                Add(box.Left, last.Bottom, height * EndZoneLength, height * WrapZoneDepth);
+            }
+        }
+
+        return zones.Count > 0 ? zones : NoBands;
+
+        void Add(double x, double y, double width, double height)
+        {
+            var zone = Rectangle.Intersect(bounds, Rectangle.FromLTRB(
+                (int)Math.Floor(x), (int)Math.Floor(y),
+                (int)Math.Ceiling(x + width), (int)Math.Ceiling(y + height)));
+            if (zone.Width > 0 && zone.Height > 0) zones.Add(zone);
+        }
     }
 }

@@ -12,9 +12,6 @@ namespace OverTranslate.Views.Realtime;
 /// <para>The card grows towards the middle of the screen: over the bar where it sits in the lower
 /// half, which is where it starts, and under it once it has been dragged up into the upper half.
 /// There is no selection here to keep clear of, and the middle is where there is room.</para>
-///
-/// <para>The status text and the dot are left to the capsule's own tooltip: they are not buttons,
-/// and what a collapsed capsule shows there is the words it has no room for, not a name.</para>
 /// </remarks>
 public partial class RealtimeControlWindow
 {
@@ -28,32 +25,48 @@ public partial class RealtimeControlWindow
         };
 
         // Edit mode.
-        Labels.Add(CompareEditBtn, CompareName, CompareDescription(CompareEditBtn));
+        Labels.Add(CompareEditBtn, CompareName, CompareDescription(CompareEditBtn), CompareKeys);
+        Labels.Add(ProfilesEditBtn,
+            () => LocalizationService.Get("S.Realtime.ProfileMenu"),
+            () => LocalizationService.Get("S.Realtime.ProfilePanelHint"));
+        Labels.Add(FramingsEditBtn,
+            () => LocalizationService.Get("S.Realtime.Framings"),
+            () => LocalizationService.Get("S.Realtime.FramingSwitchHint"));
         Labels.Add(CrosshairBtn, () => LocalizationService.Get(
             _crosshairEnabled ? "S.Realtime.CrosshairOff" : "S.Realtime.CrosshairOn"));
         Labels.Add(StartBtn, () => LocalizationService.Get("S.Realtime.StartTranslating"));
         Labels.Add(EditCloseBtn, () => LocalizationService.Get("S.Realtime.StopSession"));
 
         // Running.
-        Labels.Add(SourceLangBtn, () => LocalizationService.Get("S.Realtime.ChangeSourceLanguage"));
-        Labels.Add(TargetLangBtn, () => LocalizationService.Get("S.Realtime.ChangeTargetLanguage"));
-        Labels.Add(CompareRunBtn, CompareName, CompareDescription(CompareRunBtn));
+        // The service and the pair, or the whole message when the button had to cut it.
+        Labels.Add(TranslationBtn, TranslationButtonTitle, () => null);
         Labels.Add(CaptureBtn, () => LocalizationService.Get("S.Shell.CaptureTranslate"));
+        Labels.Add(HideBtn,
+            () => LocalizationService.Get(
+                _translationHidden ? "S.Realtime.ShowTranslation" : "S.Realtime.HideTranslation"),
+            () => null);   // TextTack has no 隱藏譯文 shortcut (upstream's was not ported)
+        Labels.Add(CompareRunBtn, CompareName, CompareDescription(CompareRunBtn), CompareKeys);
 
-        // The shortcut on a line of its own under the name, rather than in brackets after it as the
-        // tooltip had it: the line under the name is where the card says more, and a key combination
-        // on its own there needs no word to say what it is.
+        // No description: the button's ToolTip only repeats the name with the key in brackets, and
+        // the key has its own line of caps now (#398).
         Labels.Add(PauseBtn,
             () => LocalizationService.Get(_isPaused ? "S.Realtime.Resume" : "S.Realtime.Pause"),
-            () => RealtimePauseHint.CurrentHotkey?.Trim() is { Length: > 0 } key ? key : null);
+            () => null,
+            () => HotkeyBindings.KeysFor(SettingsService.Instance.Current, HotkeyAction.RealtimePause));
         Labels.Add(EditBtn, () => LocalizationService.Get("S.Realtime.EditBlocks"));
         Labels.Add(AppearanceBtn, () => LocalizationService.Get("S.Realtime.Appearance"));
-        Labels.Add(CollapseBtn, () => LocalizationService.Get(
-            _collapsed ? "S.Realtime.ExpandBar" : "S.Realtime.CollapseBar"));
+        Labels.Add(ProfilesBtn,
+            () => LocalizationService.Get("S.Realtime.ProfileMenu"),
+            () => LocalizationService.Get("S.Realtime.ProfilePanelHint"));
+        // 停駐於右側, with what a press does now under the name — from the tooltip, as 原文對照's.
+        Labels.Add(DockBtn, DockName, () => StripLeadingName(DockBtn.ToolTip as string, DockName()));
         Labels.Add(RunCloseBtn, () => LocalizationService.Get("S.Realtime.StopSession"));
     }
 
     private static string CompareName() => LocalizationService.Get("S.Realtime.CompareDisplay");
+
+    // TextTack has no 原文對照 shortcut (upstream's was not ported), so the card has no shortcut line.
+    private static IReadOnlyList<string>? CompareKeys() => null;
 
     /// <summary>
     /// What 對照顯示 does when pressed, from the button's tooltip, without the name it opens with.

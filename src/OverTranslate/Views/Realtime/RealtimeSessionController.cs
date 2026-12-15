@@ -93,7 +93,7 @@ internal sealed class RealtimeSessionController
     // ending the session.
     private IRealtimeCaptureBackend? _capture;
     private GlobalEscapeHook? _escapeHook;
-    // 視窗擷取 only, for the whole session: see UpdateBlockVisibility.
+    // For the whole session: see OnForegroundChanged and UpdateBlockVisibility.
     private ForegroundChangeWatch? _foregroundWatch;
     private Window? _hiddenShell;
 
@@ -111,6 +111,10 @@ internal sealed class RealtimeSessionController
     // Held here as well because the press has to reach whichever layers are up at the time.
     private bool _compareDisplay;
 
+    // 隱藏譯文, for this sitting only: the words withheld from the screen while the session goes on
+    // reading. Every block window built while it holds is built hidden — see ShowBlockWindows.
+    private readonly RealtimeTranslationHiding _hiding = new();
+
     // UI updates are dispatched asynchronously. Carrying the session's generation here prevents an
     // update queued before a pause from restoring text after the screen was cleared.
     private int _visibleGeneration;
@@ -123,22 +127,46 @@ internal sealed class RealtimeSessionController
     /// The layout the last sitting ended with, offered back to the next one.
     /// </summary>
     /// <remarks>
-    /// Ending a session is not usually the user finishing — it is them going back to change the
+    /// <para>Ending a session is not usually the user finishing — it is them going back to change the
     /// language, the engine or a colour, all of which live on a page a running session has hidden.
     /// Redrawing three blocks by hand every time they touch one of those is the tax that made this
     /// worth keeping, and the modes go with the rectangles because re-answering 字幕 / 對話 vs 遊戲 / UI for
-    /// each block is the same tax again. The writing direction rides along for the same reason.
+    /// each block is the same tax again. The writing direction rides along for the same reason.</para>
     ///
-    /// Held here and not written to the settings file, which is the line RealtimePage draws for
-    /// everything else about a sitting: this survives 結束即時翻譯 and nothing more. The screen it
-    /// was drawn on is kept alongside it because these are physical pixels on one monitor — offered
-    /// back for a different screen, or the same one at a different resolution, they would be blocks
-    /// the user never drew, in places nothing is.
+    /// <para>Held here and not written to the settings file, which is the line RealtimePage draws for
+    /// everything else about a sitting: this survives 結束即時翻譯 and nothing more. What the settings
+    /// file keeps instead is what the user asked it to keep — a 翻譯區域預設, see
+    /// <see cref="Models.RealtimeFramingPreset"/>. The target — the screen, and the window when there
+    /// is one — is kept alongside the blocks because these are physical pixels on one monitor and one
+    /// window: offered back for a different screen or another application's window, they would be
+    /// blocks the user never drew, in places nothing is.</para>
     /// </remarks>
     private RememberedBlocks? _remembered;
 
+    /// <param name="PresetId">The kept framing the blocks were last put on the screen from, so the
+    /// next sitting's list still says which one they are — see <see cref="_appliedFramingId"/>.</param>
     private sealed record RememberedBlocks(
-        System.Drawing.Rectangle Screen, IReadOnlyList<RealtimeBlockPlacement> Blocks);
+        RealtimeFramingStore.Target Target, IReadOnlyList<RealtimeBlockPlacement> Blocks,
+        string? PresetId = null);
+
+    /// <summary>
+    /// The kept framing the blocks on the screen were last put there from — applied at the start,
+    /// picked from the list, saved, updated or reverted — or null when the user drew them.
+    /// </summary>
+    /// <remarks>
+    /// What lets the bar's list tell "the framing you applied, changed since" (已修改, with 還原 and
+    /// 更新) from blocks drawn by hand: the blocks alone only say whether they match a framing now.
+    /// A framing deleted on the page since leaves an id nothing goes by, which the list reads as
+    /// blocks drawn by hand — the blocks themselves stay where they are.
+    /// </remarks>
+    private string? _appliedFramingId;
+
+    /// <summary>
+    /// What this sitting's blocks belong to, worked out once as the session starts: the screen, and
+    /// the window when the source is one. Used to save the framing, to seed the next one and to decide
+    /// whether last sitting's blocks may be offered back — see <see cref="Target"/>.
+    /// </summary>
+    private RealtimeFramingStore.Target _target;
 
     /// <summary>
     /// Keeps the layers at the front of the topmost band — see <see cref="AlwaysOnTop"/> for why
@@ -168,8 +196,33 @@ internal sealed class RealtimeSessionController
     // 載入模型中… on the bar while a start's models load; null outside a sitting.
     private RealtimeModelLoadingHint? _loadingHint;
 
+    /// <summary>
+    /// How long the modes must rest before a running session reads again on them.
+    /// </summary>
+    /// <remarks>
+    /// Each change that reaches the session restarts the changed blocks' loops, and a recognition
+    /// already inside the recogniser's gate cannot be called back — so a few changes in quick
+    /// succession (switches flicked one after another on the 模式 panel, a slider stepped with the
+    /// keys) would stack abandoned recognitions behind the gate. The editors already write a slider
+    /// only once it is let go; this is the second line, for everything else. Long enough to take in
+    /// a quick run of presses, short enough to read as "it changed when I let go".
+    /// <para>A property, not a static field: <see cref="Instance"/> is built by a static initializer
+    /// above this line, and a field here would still be zero when its constructor read it — the
+    /// timer then fired at once and nothing was ever folded together (measured live: two presses
+    /// 21 ms apart restarted the blocks twice).</para>
+    /// </remarks>
+    internal static TimeSpan ProfilesSettle => TimeSpan.FromMilliseconds(400);
+    private readonly DispatcherTimer _profilesSettle = new() { Interval = ProfilesSettle };
+
+    // Which block the 模式 panel is tuning, while the panel has the blocks marked — see MarkBlocks.
+    // Kept here so overlays built again (a language change, 原文對照) are marked again.
+    private int? _markedBlock;
+    private bool _marking;
+
     private RealtimeSessionController()
     {
+        _profilesSettle.Tick += (_, _) => FlushProfiles();
+
         _displaySettle.Tick += (_, _) =>
         {
             _displaySettle.Stop();
@@ -179,32 +232,73 @@ internal sealed class RealtimeSessionController
         _stayOnTop.Tick += (_, _) =>
         {
             LogStayOnTopStall();
-            UpdateBlockVisibility();
-
-            // Anything of ours opened over the session goes up first and the layers in under it —
-            // see RaiseCompanions for why they are not raised and then covered again.
-            var below = RaiseCompanions();
-            void Raise(Window window)
-            {
-                if (below == IntPtr.Zero || !AlwaysOnTop.PlaceBehind(window, below))
-                    AlwaysOnTop.Reassert(window);
-            }
-
-            // The control bar last, so it ends up above the block layers it may overlap. A block put
-            // away by UpdateBlockVisibility is left where it is: raising it is what used to keep it
-            // over the window that had covered its source.
-            foreach (var block in _blockWindows.Values)
-                if (block.IsVisible) Raise(block);
-            if (_edit is { } edit) Raise(edit);
-            if (_control is { } control) Raise(control);
-
-            // Every tooltip after every window: the control bar is owned by the edit layer, and
-            // raising it brings the layer up too — over any tooltip of the layer's raised before it.
-            if (_edit is { } editTips) AlwaysOnTop.ReassertToolTips(editTips);
-            if (_control is { } controlTips) AlwaysOnTop.ReassertToolTips(controlTips);
-
-            LogEditLayerCovered();
+            KeepLayersOnTop();
         };
+    }
+
+    /// <summary>
+    /// What the stay-on-top timer does each second, and what a switch of the foreground does at once:
+    /// settles which blocks belong on the screen, then puts the layers back at the front of the
+    /// topmost band.
+    /// </summary>
+    private void KeepLayersOnTop()
+    {
+        UpdateBlockVisibility();
+
+        // Anything of ours opened over the session goes up first and the layers in under it —
+        // see RaiseCompanions for why they are not raised and then covered again.
+        var below = RaiseCompanions();
+        void Raise(Window window)
+        {
+            if (below == IntPtr.Zero || !AlwaysOnTop.PlaceBehind(window, below))
+                AlwaysOnTop.Reassert(window);
+        }
+
+        // The control bar last, so it ends up above the block layers it may overlap. A block put
+        // away by UpdateBlockVisibility is left where it is: raising it is what used to keep it
+        // over the window that had covered its source.
+        foreach (var block in _blockWindows.Values)
+            if (block.IsVisible) Raise(block);
+        if (_edit is { } edit) Raise(edit);
+        if (_control is { } control)
+        {
+            Raise(control);
+            // Its own window, owned by the bar: Windows keeps it over the bar, but said here as well
+            // so a tick never depends on that.
+            if (control.DockHandle is { IsVisible: true } handle) Raise(handle);
+        }
+
+        // Every tooltip after every window: the control bar is owned by the edit layer, and
+        // raising it brings the layer up too — over any tooltip of the layer's raised before it.
+        if (_edit is { } editTips) AlwaysOnTop.ReassertToolTips(editTips);
+        if (_control is { } controlTips) AlwaysOnTop.ReassertToolTips(controlTips);
+
+        LogEditLayerCovered();
+    }
+
+    /// <summary>
+    /// Another application's window has come to the foreground: the layers go back on top now
+    /// rather than on the next tick.
+    /// </summary>
+    /// <remarks>
+    /// A topmost window that comes to the foreground — a game or player kept on top, clicked back
+    /// into — is put at the front of the topmost band, over the control bar. Left to the timer, the
+    /// bar stayed under it for up to a second, and a press on the bar in that time went to the
+    /// window over it: the bar's first press after clicking back into such a window did nothing,
+    /// about one time in three when the press came within a second (measured live: 13 of 36 with a
+    /// topmost full-screen window, each lost press with that window found over the button). Clicking
+    /// it again while it already has the foreground does not raise it again, which is why only the
+    /// first press was lost. The bar never takes the foreground (#358), so being raised is the only
+    /// way back over such a window, and this is the moment it is covered.
+    ///
+    /// Not while the layers are away: the timer is stopped then — for a capture standing on the
+    /// session, a pause of the stay-on-top work — and raising them would put them over the window
+    /// that asked them to leave.
+    /// </remarks>
+    private void OnForegroundChanged()
+    {
+        if (!_stayOnTop.IsEnabled) return;
+        KeepLayersOnTop();
     }
 
     /// <summary>
@@ -424,9 +518,6 @@ internal sealed class RealtimeSessionController
             request.ScreenBounds, request.SourceLanguage, request.TargetLanguage);
 
         _request = request;
-        _blocks = _remembered is { } kept && kept.Screen == request.ScreenBounds
-            ? [.. kept.Blocks]
-            : [];
         _hiddenShell = shellToHide;
         _hiddenShell?.Hide();
         _compareDisplay = SettingsService.Instance.Current.Realtime.CompareDisplay;
@@ -436,6 +527,9 @@ internal sealed class RealtimeSessionController
         // second inference runtime could be built by accident.
         _session = new RealtimeTranslationSession(AppServices.Ocr, AppServices.Translation);
         Volatile.Write(ref _visibleGeneration, 0);
+        _hiding.Reset();
+        _pendingUpdates.Clear();
+        lock (_pendingUpdatesLock) _awaitingUpdateFrame = false;
         _session.RegionUpdated += OnRegionUpdated;
         _session.Failed += OnSessionFailed;
         _session.FailureChanged += OnFailureChanged;
@@ -446,6 +540,7 @@ internal sealed class RealtimeSessionController
         control.EditRequested += (_, _) => EnterEditMode();
         control.CloseRequested += (_, _) => Stop();
         control.PauseToggleRequested += (_, _) => TogglePause();
+        control.HideToggleRequested += (_, _) => ToggleTranslationHidden();
         // Handed on rather than acted on here: standing this session down is only half of a capture,
         // and the half that owns the screen afterwards belongs to MainWindow. The button is on the
         // running capsule only, which is the one state a capture is allowed in anyway.
@@ -457,11 +552,25 @@ internal sealed class RealtimeSessionController
         // Wired once for the same reason, and unlike the crosshair it is live in both modes — the
         // button is on the bar and on the capsule, and both are this one state.
         control.CompareDisplayToggleRequested += (_, _) => ToggleCompareDisplay();
+        // 翻譯區域預設's 儲存目前框選: the blocks on screen now are kept for this screen or window, so
+        // the next sitting opens on them instead of on empty space — see RealtimeFramingPreset.
+        control.SaveFramingRequested += (_, _) => SaveFraming();
+        // …its rows, which put one of those kept framings back on the screen: the layer swaps its
+        // blocks in place, so the same sitting can be framed for subtitles and then for a menu…
+        control.FramingChosen += (_, id) => ApplyFraming(id);
+        // …and a changed framing's 更新 and 還原.
+        control.FramingUpdateRequested += (_, id) => UpdateFraming(id);
+        control.FramingRestoreRequested += (_, id) => ApplyFraming(id, restore: true);
+        control.FramingSkipRequested += (_, _) => SkipFraming();
         control.SetCompareDisplay(_compareDisplay);
-        control.SetCollapsed(SettingsService.Instance.Current.Realtime.ControlBarCollapsed);
-        control.CollapsedChanged += (_, collapsed) => SaveControlBarCollapsed(collapsed);
+        var realtime = SettingsService.Instance.Current.Realtime;
+        control.SetDock(realtime.ControlBarDocked, realtime.ControlBarDockTop);
+        control.DockChanged += (_, dock) => SaveControlBarDock(dock);
         control.LanguagesChangeRequested += (_, pair) => ChangeLanguages(pair.Source, pair.Target);
+        control.ProviderChangeRequested += (_, provider) => ChangeProvider(provider);
         control.AppearanceChanged += (_, _) => ApplyAppearance();
+        // A static source again: unsubscribed in Stop, or it would keep this session alive.
+        SettingsService.Instance.RealtimeProfilesChanged += OnRealtimeProfilesChanged;
         _control = control;
         control.Show();
 
@@ -476,11 +585,383 @@ internal sealed class RealtimeSessionController
         _screenDeviceName = System.Windows.Forms.Screen.FromRectangle(request.ScreenBounds).DeviceName;
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
-        if (request.CaptureMode == Models.RealtimeCaptureMode.Window)
-            _foregroundWatch = ForegroundChangeWatch.Install(UpdateBlockVisibility);
+        _foregroundWatch = ForegroundChangeWatch.Install(OnForegroundChanged);
+
+        // The framing this sitting opens on: the blocks it remembers from an earlier sitting on this
+        // screen or window, or else the preset kept for this screen or window — see InitialBlocks.
+        // Before the layer, which draws them.
+        _target = Target(request);
+        _blocks = InitialBlocks(out var applied, out var missed);
 
         EnterEditMode();
+
+        // Said on the bar rather than left to be noticed: blocks already on screen when the session
+        // opens are the one part of this feature that happens without the user doing anything — and
+        // a preset kept for this screen or window but not placed says why here too, in the same slot.
+        if (applied is { } preset)
+        {
+            control.ShowMessage(LocalizationService.Format(
+                "S.Realtime.FramingApplied", RealtimeFramingDisplay.MessageName(preset)));
+        }
+        else if (missed is { } near)
+        {
+            control.ShowMessage(FramingMissMessage(near.Why, near.Preset));
+        }
+
         StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// The blocks a session opens with, which kept framing they came from, and — when one was kept
+    /// but could not be placed — that preset, so the bar can say why.
+    /// </summary>
+    /// <remarks>
+    /// What is chosen for the target — a preset, or 不套用 — with the changes made to it in this run
+    /// and not saved: the remembered blocks are those changes, drawn on this same screen and window,
+    /// and they count only while what they were made to is still the choice (see
+    /// <see cref="RealtimeFramingStore.KeepsRemembered"/>). Otherwise, and on every launch after the
+    /// one a preset was saved in, the selected preset — see <see cref="RealtimeFramingStore.Match(RealtimeFramingStore.Target)"/>.
+    /// </remarks>
+    private List<RealtimeBlockPlacement> InitialBlocks(
+        out Models.RealtimeFramingPreset? applied,
+        out (RealtimeFramingStore.Miss Why, Models.RealtimeFramingPreset Preset)? missed)
+    {
+        applied = null;
+        missed = null;
+        _appliedFramingId = null;
+
+        // Remembered blocks that followed their window partly off this session's screen are not
+        // offered back: the framing layer covers this screen only, so they could not be reached.
+        var settings = SettingsService.Instance.Current.Realtime;
+        if (_remembered is { } kept && RealtimeFramingStore.SameTarget(kept.Target, _target) &&
+            RealtimeFramingStore.KeepsRemembered(
+                settings.FramingPresets, _target, settings.FramingSkippedTargets, kept.PresetId))
+        {
+            var followed = RealtimeFramingStore.FollowWindow(kept.Target, _target, kept.Blocks);
+            if (RealtimeFramingStore.OnScreen(followed, _target.Screen))
+            {
+                _appliedFramingId = kept.PresetId;
+                return [.. followed];
+            }
+        }
+
+        if (RealtimeFramingStore.Match(_target) is { } preset)
+        {
+            var blocks = RealtimeFramingStore.Placements(preset, _target);
+            if (blocks.Count > 0)
+            {
+                applied = preset;
+                _appliedFramingId = preset.Id;
+                return [.. blocks];
+            }
+        }
+
+        // A preset is kept for this screen or window, but not for its size, or its window reaches
+        // past this screen: the layer opens empty, and the bar says why rather than opening on
+        // nothing with no explanation.
+        var why = RealtimeFramingStore.Explain(_target, out var nearest);
+        if (why != RealtimeFramingStore.Miss.None && nearest is not null) missed = (why, nearest);
+
+        return [];
+    }
+
+    /// <summary>
+    /// What the bar says about a preset that is kept for this target but could not be placed: the
+    /// size it was drawn for, against the size the screen or window has now — or that its window
+    /// reaches past the screen being framed.
+    /// </summary>
+    private static string FramingMissMessage(RealtimeFramingStore.Miss why, Models.RealtimeFramingPreset preset) =>
+        why switch
+        {
+            RealtimeFramingStore.Miss.OffScreen => LocalizationService.Get("S.Realtime.FramingOffScreen"),
+            _ when preset.IsForWindow => LocalizationService.Format(
+                "S.Realtime.FramingWindowChanged", preset.WindowSize.Width, preset.WindowSize.Height),
+            _ => LocalizationService.Format(
+                "S.Realtime.FramingScreenChanged", preset.Screen.Width, preset.Screen.Height),
+        };
+
+    /// <summary>
+    /// What a framing belongs to: this session's screen, and its window when it is reading one — see
+    /// <see cref="RealtimeFramingStore.Target"/>.
+    /// </summary>
+    /// <remarks>
+    /// The window is named from its live handle rather than from the picker's stored pair, because
+    /// the two can differ by the time a session runs — the page lets the title be refreshed, and a
+    /// window retitles itself as it plays. Its rectangle is measured now too, in the same form window
+    /// capture reads it at, because a window preset's blocks are kept relative to that rectangle: a
+    /// window that has moved since the session started must be saved and placed at where it is now.
+    /// The stored pair is the fallback for a handle that has stopped describing a window the list
+    /// would offer, which is the case a title is being saved for anyway.
+    /// </remarks>
+    private RealtimeFramingStore.Target Target(RealtimeStartRequest request)
+    {
+        bool window = request.CaptureMode == Models.RealtimeCaptureMode.Window;
+        var named = window ? CaptureWindowList.Of(request.SourceWindow) : null;
+        var stored = SettingsService.Instance.Current.Realtime;
+
+        // A handle that has stopped describing a window the list would offer names nothing here, and
+        // neither does a description that could not read the process; the stored pair is what the
+        // session was started from, and is the better half to save under.
+        string Process(string live) =>
+            live.Length > 0 || !window ? live : stored.CaptureWindowProcess;
+        string Title(string live) =>
+            live.Length > 0 || !window ? live : stored.CaptureWindowTitle;
+
+        var bounds = window
+            ? RealtimeFramingStore.WindowBoundsOf(request.SourceWindow)
+            : System.Drawing.Rectangle.Empty;
+        if (window && bounds.Width <= 0 && _target.IsWindow) bounds = _target.WindowBounds;
+
+        // The executable tells apart two games of one process name; a handle that has gone keeps the
+        // one read at start, as the rectangle does.
+        var path = window ? CaptureWindowList.ExecutablePathOf(request.SourceWindow) : "";
+        if (window && path.Length == 0 && _target.IsWindow) path = _target.WindowPath;
+
+        return new RealtimeFramingStore.Target(
+            request.CaptureMode,
+            request.ScreenBounds,
+            _screenDeviceName,
+            Process(named?.ProcessName ?? ""),
+            Title(named?.Title ?? ""),
+            bounds,
+            path);
+    }
+
+    /// <summary>
+    /// Saves the blocks on screen as a new framing for this screen or window, from 翻譯區域預設's
+    /// 儲存目前框選: a target may keep several, and this one is selected by being saved — unless the
+    /// same arrangement is already kept, which is selected instead of saved twice.
+    /// </summary>
+    /// <remarks>
+    /// <para>A press that cannot save costs the press, not the session: the settings write already
+    /// logs and swallows a disk error, and anything else here is a fault that must not reach the
+    /// dispatcher, where it would end the application over a button.</para>
+    /// </remarks>
+    public void SaveFraming()
+    {
+        if (_request is not { } request || _control is not { } control) return;
+
+        if (_blocks.Count == 0)
+        {
+            control.ShowMessage(LocalizationService.Get("S.Realtime.NeedOneBlock"));
+            return;
+        }
+
+        try
+        {
+            var target = Target(request);
+            if (!target.HasWindow)
+            {
+                control.ShowMessage(LocalizationService.Get("S.Realtime.FramingSaveFailed"), RealtimeMessageKind.Failure);
+                return;
+            }
+
+            var preset = RealtimeFramingStore.Save(target, _blocks);
+            if (preset is null)
+            {
+                control.ShowMessage(LocalizationService.Format(
+                    "S.Realtime.FramingLimitReached", Models.RealtimeSettings.MaxFramingPresets));
+                return;
+            }
+
+            // The window may have moved while this was being framed: what follows (the bar's list,
+            // the next save) is about where it is now.
+            _target = target;
+            _appliedFramingId = preset.Id;
+            control.ShowMessage(LocalizationService.Format(
+                "S.Realtime.FramingSaved", RealtimeFramingDisplay.MessageName(preset)));
+            Log.Info("Realtime framing saved for {Target} ({Count} blocks)",
+                preset.TargetKey, preset.Blocks.Count);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Could not save the realtime framing");
+            control.ShowMessage(LocalizationService.Get("S.Realtime.FramingSaveFailed"), RealtimeMessageKind.Failure);
+        }
+    }
+
+    /// <summary>
+    /// Writes the blocks on screen into the framing <paramref name="id"/> — 更新 on the row of the
+    /// framing that was applied and changed since. Its name and selection stay; like a save, it only
+    /// writes the settings file.
+    /// </summary>
+    public void UpdateFraming(string id)
+    {
+        if (_request is not { } request || _control is not { } control) return;
+
+        if (_blocks.Count == 0)
+        {
+            control.ShowMessage(LocalizationService.Get("S.Realtime.NeedOneBlock"));
+            return;
+        }
+
+        try
+        {
+            var target = Target(request);
+            if (!target.HasWindow)
+            {
+                control.ShowMessage(LocalizationService.Get("S.Realtime.FramingSaveFailed"), RealtimeMessageKind.Failure);
+                return;
+            }
+
+            if (RealtimeFramingStore.Update(id, target, _blocks) is not { } preset) return;
+
+            _target = target;
+            _appliedFramingId = preset.Id;
+            control.ShowMessage(LocalizationService.Format(
+                "S.Realtime.FramingUpdated", RealtimeFramingDisplay.MessageName(preset)));
+            Log.Info("Realtime framing {Preset} updated ({Count} blocks)",
+                preset.Id, preset.Blocks.Count);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Could not update the realtime framing");
+            control.ShowMessage(LocalizationService.Get("S.Realtime.FramingSaveFailed"), RealtimeMessageKind.Failure);
+        }
+    }
+
+    /// <summary>
+    /// What 翻譯區域預設 shows now: every framing of this monitor or application with what each one
+    /// is, and what 儲存目前框選 can do — see <see cref="RealtimeFramingStore.ListFor"/> — with the
+    /// target it was worked out for, which a greyed row's reason names the size of.
+    /// </summary>
+    public (RealtimeFramingStore.FramingList List, RealtimeFramingStore.Target Target) FramingList()
+    {
+        var target = SessionTarget;
+        var list = IsActive
+            ? RealtimeFramingStore.ListFor(
+                SettingsService.Instance.Current.Realtime.FramingPresets, target, _blocks, _appliedFramingId,
+                SettingsService.Instance.Current.Realtime.FramingSkippedTargets)
+            : new RealtimeFramingStore.FramingList([], RealtimeFramingStore.SaveState.NoBlocks, null);
+        return (list, target);
+    }
+
+    /// <summary>
+    /// The target as it is now, for work done while framing rather than at start: the window may have
+    /// been moved — or resized — since the session opened, and its rectangle decides where a window
+    /// preset's blocks go.
+    /// </summary>
+    private RealtimeFramingStore.Target SessionTarget =>
+        _request is { } request ? Target(request) : _target;
+
+    /// <summary>
+    /// Puts the framing <paramref name="id"/> names on the screen — a row pressed in
+    /// 翻譯區域預設, or <paramref name="restore"/>: 還原 on the row of the framing that was applied
+    /// and changed since — and marks it as this target's.
+    /// </summary>
+    /// <remarks>
+    /// <para>Only while framing — the list is on the framing bar alone: the layer swaps its blocks in
+    /// place and the next 開始翻譯 reads the new ones. Switching while translating took the session
+    /// down and started it again, which jumped the screen about for a choice that belongs to framing.
+    /// A framing that is already the one on the screen is not a change at all, so nothing happens.</para>
+    ///
+    /// <para>Switching away from blocks no framing keeps — a framing changed after it was applied, or
+    /// blocks drawn by hand — loses them, and the bar says so in the same sentence.</para>
+    ///
+    /// <para>A press that cannot switch costs the press, not the session: anything that goes wrong is
+    /// logged rather than raised to the dispatcher, where it would end the application over a menu
+    /// row.</para>
+    /// </remarks>
+    public void ApplyFraming(string id, bool restore = false)
+    {
+        if (_control is not { } control || _edit is not { } edit) return;
+        if (RealtimeFramingStore.ForId(id) is not { } preset) return;
+
+        var target = SessionTarget;
+        if (preset.IsForWindow && !target.HasWindow)
+        {
+            control.ShowMessage(LocalizationService.Get("S.Realtime.WindowCaptureGone"), RealtimeMessageKind.Failure);
+            return;
+        }
+
+        var blocks = RealtimeFramingStore.Placements(preset, target);
+        if (blocks.Count == 0)
+        {
+            // Kept for this screen or window but drawn for another size, or its window reaches past
+            // this screen: say which, in the place a successful switch says "applied".
+            var why = RealtimeFramingStore.FitOf(preset, target);
+            control.ShowMessage(FramingMissMessage(
+                why == RealtimeFramingStore.Miss.None ? RealtimeFramingStore.Miss.ScreenSize : why, preset));
+            return;
+        }
+
+        // This framing is the one already on the screen: nothing to rebuild. Under 不套用 the row is not the ticked one, so
+        // pressing it is picking it again: that is still written down, and said.
+        if (_blocks.SequenceEqual(blocks))
+        {
+            _appliedFramingId = preset.Id;
+            if (RealtimeFramingStore.ChoseNone(target))
+            {
+                RealtimeFramingStore.Select(id, target);
+                control.ShowMessage(LocalizationService.Format(
+                    "S.Realtime.FramingApplied", RealtimeFramingDisplay.MessageName(preset)));
+                control.RefreshFramings();
+            }
+            return;
+        }
+
+        bool discarding = !restore && RealtimeFramingStore.HasUnsavedChanges(
+            SettingsService.Instance.Current.Realtime.FramingPresets, target, _blocks);
+
+        try
+        {
+            // Where the window is now is what the blocks were placed against; keep it, so the next
+            // save or list is about the same rectangle.
+            _target = target;
+
+            edit.SetBlocks(blocks);
+
+            _appliedFramingId = preset.Id;
+            RealtimeFramingStore.Select(id, target);
+            var key = restore ? "S.Realtime.FramingRestored"
+                : discarding ? "S.Realtime.FramingAppliedDiscarded"
+                : "S.Realtime.FramingApplied";
+            control.ShowMessage(LocalizationService.Format(key, RealtimeFramingDisplay.MessageName(preset)));
+            Log.Info("Realtime framing switched to {Preset} ({Count} blocks, restore={Restore}, discarded={Discarded})",
+                preset.Id, blocks.Count, restore, discarding);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Could not switch the realtime framing");
+        }
+    }
+
+    /// <summary>
+    /// The list's 不套用, a preset with no blocks: the blocks on the screen are cleared, and this
+    /// screen or window opens empty from now on, until one of its framings is picked or saved.
+    /// </summary>
+    /// <remarks>
+    /// <para>The same as picking any other row, and like those only while framing.</para>
+    ///
+    /// <para>Blocks no framing keeps are lost, and the bar says so in the same sentence. What this run
+    /// remembered of them goes too: the next session opens on 不套用 (see InitialBlocks).</para>
+    /// </remarks>
+    public void SkipFraming()
+    {
+        if (_control is not { } control || _edit is not { } edit) return;
+        try
+        {
+            var target = SessionTarget;
+            if (RealtimeFramingStore.ChoseNone(target) && _blocks.Count == 0) return;
+
+            bool discarding = RealtimeFramingStore.HasUnsavedChanges(
+                SettingsService.Instance.Current.Realtime.FramingPresets, target, _blocks);
+
+            _target = target;
+            _remembered = null;
+            _appliedFramingId = null;
+            edit.SetBlocks([]);
+
+            RealtimeFramingStore.Skip(target);
+            control.ShowMessage(LocalizationService.Get(
+                discarding ? "S.Realtime.FramingClearedDiscarded" : "S.Realtime.FramingCleared"));
+            control.RefreshFramings();
+            Log.Info("Realtime framing: 不套用 for {Target} (discarded={Discarded})", target.Key, discarding);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Could not clear the realtime framing");
+        }
     }
 
     /// <summary>
@@ -503,6 +984,7 @@ internal sealed class RealtimeSessionController
         if (_control is { } control)
         {
             AlwaysOnTop.Reassert(control);
+            if (control.DockHandle is { IsVisible: true } handle) AlwaysOnTop.Reassert(handle);
             // Says the click did something even when nothing was covering the bar, which is the
             // more common case: a user who tries this is looking for a sign of life.
             control.ShowMessage(LocalizationService.Get("S.Realtime.MovedToFront"));
@@ -535,6 +1017,9 @@ internal sealed class RealtimeSessionController
         if (_interlude.HideLayers) return false;
         if (!IsTranslating || _session is null || _control is not { } control) return false;
 
+        // Modes changed a moment ago go to the session first: 繼續 starts on what it holds.
+        FlushProfiles();
+
         if (_session.IsPaused)
         {
             // Before the loops start, so the first result cannot arrive to a bar still saying 已暫停.
@@ -558,6 +1043,31 @@ internal sealed class RealtimeSessionController
         control.SetPaused(true);
         return true;
     }
+
+    /// <summary>
+    /// Takes the translations off the screen or puts them back, with the session reading on
+    /// regardless — see <see cref="RealtimeTranslationHiding"/>.
+    /// </summary>
+    /// <remarks>
+    /// Independent of 暫停: a paused session hidden and then resumed goes on reading unseen, and the
+    /// bar says 已暫停 for the pause and lets the held-down eye say the rest (RealtimeTranslationButtonRule).
+    /// </remarks>
+    /// <returns>Whether there was a running session to act on.</returns>
+    public bool ToggleTranslationHidden()
+    {
+        if (_control is not { } control) return false;
+        if (!_hiding.Toggle(IsTranslating, _interlude.HideLayers)) return false;
+
+        foreach (var window in _blockWindows.Values)
+            window.SetTranslationHidden(_hiding.Hidden);
+        control.SetTranslationHidden(_hiding.Hidden);
+
+        Log.Info("Realtime translations {State}; the session reads on", _hiding.Hidden ? "hidden" : "shown");
+        return true;
+    }
+
+    /// <summary>The 隱藏譯文 shortcut: the button, pressed from wherever the user is.</summary>
+    public void ToggleTranslationHiddenFromShortcut() => ToggleTranslationHidden();
 
     /// <summary>
     /// Sends the running capsule's 截圖翻譯 press on to the one place that owns a capture.
@@ -621,6 +1131,8 @@ internal sealed class RealtimeSessionController
         // holding a shortcut waiting for the screen to freeze.
         List<Window> layers = [.. _blockWindows.Values];
         layers.Add(control);
+        // The docked bar's handle goes with it: the capture is of the screen, and would freeze it in.
+        if (control.DockHandle is { IsVisible: true } handle) layers.Add(handle);
         WindowScreenPresence.HideAndWaitForScreen(layers);
 
         Log.Info("Realtime session yielded to a capture (paused by the capture: {Paused})",
@@ -661,6 +1173,7 @@ internal sealed class RealtimeSessionController
 
         control.Show();
         AlwaysOnTop.Reassert(control);
+        if (control.DockHandle is { IsVisible: true } handle) AlwaysOnTop.Reassert(handle);
         _stayOnTop.Start();
 
         if (interlude.PauseWatching) TogglePause();
@@ -678,9 +1191,14 @@ internal sealed class RealtimeSessionController
         _stayOnTop.Stop();
         _lastStayOnTopTick = 0;
         DisposeEscapeHook();
+        // Nothing is left to read on the modes, and a tick after this would find no blocks.
+        _profilesSettle.Stop();
+        _marking = false;
+        _markedBlock = null;
 
         // A static event: left subscribed, it would keep this session's handler alive and running.
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        SettingsService.Instance.RealtimeProfilesChanged -= OnRealtimeProfilesChanged;
         _displaySettle.Stop();
         _foregroundWatch?.Dispose();
         _foregroundWatch = null;
@@ -713,9 +1231,8 @@ internal sealed class RealtimeSessionController
 
         // Kept before the working copy is dropped — see RememberedBlocks for why this one thing
         // outlives the session while everything else here is torn down.
-        _remembered = _request is { } ended && _blocks.Count > 0
-            ? new RememberedBlocks(ended.ScreenBounds, _blocks)
-            : null;
+        _remembered = _blocks.Count > 0 ? new RememberedBlocks(_target, _blocks, _appliedFramingId) : null;
+        _appliedFramingId = null;
 
         _blocks = [];
         _request = null;
@@ -723,6 +1240,8 @@ internal sealed class RealtimeSessionController
         // A session can be ended from the tray while a capture stands on it. The windows this was
         // about are gone with it, so the capture's teardown has nothing left to give back.
         _interlude = default;
+        // Not kept for the next sitting: see RealtimeTranslationHiding.
+        _hiding.Reset();
 
         RestoreShell();
         ReleaseInBackground(capture);
@@ -735,9 +1254,17 @@ internal sealed class RealtimeSessionController
     {
         if (_request is not { } request || _control is not { } control) return;
 
+        // 開始翻譯 reads every block on its mode as it is then; nothing is waiting to be handed over.
+        _profilesSettle.Stop();
+        _marking = false;
+        _markedBlock = null;
+
         // Before the block windows go: a backend built around a set of overlays is only valid while
         // those overlays are the ones on screen, and edit mode is where the user changes them.
         _session?.Stop();
+        // Framing has to show the blocks, and the words come back with the next start.
+        _hiding.Reset();
+        control.SetTranslationHidden(false);
         // Released once this has returned — the framing layer is about to go up and must not wait on it.
         // StartTranslating builds a new backend of its own, so the old one going at its own pace
         // shares nothing with what comes next.
@@ -757,36 +1284,52 @@ internal sealed class RealtimeSessionController
 
         var edit = new RealtimeEditWindow(
             request.ScreenBounds, _blocks, Models.RealtimeSettings.MaxBlockCount,
-            settings.Current.Realtime.GuidanceExpanded,
-            settings.Current.Realtime.BlockMode,
+            settings.Current.Realtime.NewBlockProfileOrStandard(),
             settings.Current.Realtime.TextOrientation,
+            RealtimeProfileEditing.Choices(settings.Current.Realtime.Profiles),
             _compareDisplay);
         edit.BlocksChanged += (_, _) =>
         {
+            var before = _blocks;
             _blocks = [.. edit.GetPhysicalBlocks()];
             control.SetBlockCount(_blocks.Count, Models.RealtimeSettings.MaxBlockCount);
+
+            // The 模式 panel shows which blocks there are and what each is set to, not where they
+            // are: a block being dragged reports itself many times a second, and redrawing the
+            // panel for each of those would be all cost.
+            if (!SameBlocksForPanel(before, _blocks)) BlocksChanged?.Invoke(this, EventArgs.Empty);
+
+            // Every block removed is the framing put away, not changed: what is drawn next is the
+            // user's own, and the list no longer offers 還原 or 更新 for the one applied before.
+            if (_blocks.Count == 0) _appliedFramingId = null;
+
+            // 翻譯區域預設, when it is open, says whether these blocks are a kept framing.
+            control.RefreshFramings();
         };
+        edit.BlockFocused += (_, index) => BlockFocused?.Invoke(this, index);
+        edit.BlockRemoved += (_, index) => BlockRemoved?.Invoke(this, index);
         // Written on the press rather than at the end of the session: a session over a full-screen
-        // game is as likely to end with the machine being shut down as with 結束即時翻譯.
-        edit.GuidanceExpandedChanged += (_, expanded) =>
-        {
-            if (settings.Current.Realtime.GuidanceExpanded == expanded) return;
-            settings.Current.Realtime.GuidanceExpanded = expanded;
-            settings.Save();
-        };
-        // On the press for the same reason, and the pair together because they arrive together: one
-        // tray being pressed is the user telling this sitting what they are watching.
+        // game is as likely to end with the machine being shut down as with 結束即時翻譯. The pair
+        // together because they arrive together: one tray being pressed is the user telling this
+        // sitting what they are watching.
         edit.BlockDefaultsChanged += (_, defaults) =>
         {
             var realtime = settings.Current.Realtime;
-            if (realtime.BlockMode == defaults.Mode &&
+            if (realtime.NewBlockProfile == defaults.Profile &&
                 realtime.TextOrientation == defaults.Orientation) return;
-            realtime.BlockMode = defaults.Mode;
+            realtime.NewBlockProfile = defaults.Profile;
             realtime.TextOrientation = defaults.Orientation;
             settings.Save();
         };
         edit.LimitReached += (_, _) =>
             control.ShowMessage(LocalizationService.Format("S.Realtime.TooManyBlocks", Models.RealtimeSettings.MaxBlockCount));
+        // 模式設定… opens the 模式 panel on that block, over this layer, and nothing ends: it used to
+        // end the sitting and open the page, because the page's window would open underneath a layer
+        // that covers the whole screen. The panel is owned by the bar, which this layer owns, so it
+        // is above the layer for as long as both are up. Deferred, because the press arrives inside
+        // the layer's own input handling, which closes the list it came from.
+        edit.ProfilePanelRequested += (_, index) =>
+            System.Windows.Application.Current?.Dispatcher.BeginInvoke(() => _control?.OpenProfiles(index));
         _edit = edit;
         edit.Show();
         RefreshOverlayHandles();
@@ -810,8 +1353,30 @@ internal sealed class RealtimeSessionController
         // Only while editing. The hook swallows Esc process-wide, and a translating session can run
         // for hours next to an application that needs its own Esc key.
         DisposeEscapeHook();
-        _escapeHook = GlobalEscapeHook.Install(Stop);
+        _escapeHook = GlobalEscapeHook.Install(OnEscapeWhileFraming);
     }
+
+    /// <summary>
+    /// Esc while framing puts away one thing at a time: a block's open list of modes, then what is
+    /// open on the bar's 翻譯區域預設 or 模式 panel, then the panel — and only otherwise ends the
+    /// sitting. A press meant for any of those must not cost the user every block.
+    /// </summary>
+    private void OnEscapeWhileFraming()
+    {
+        if (_edit?.TryDismissMenu() == true) return;
+        if (_control?.TryDismissFramings() == true) return;
+        if (_control?.TryDismissProfiles() == true) return;
+        Stop();
+    }
+
+    /// <summary>
+    /// Whether the 模式 panel would show <paramref name="b"/> just as it shows <paramref name="a"/>:
+    /// the same number of blocks, each on the same mode and direction. Where they are is not shown.
+    /// </summary>
+    internal static bool SameBlocksForPanel(
+        IReadOnlyList<RealtimeBlockPlacement> a, IReadOnlyList<RealtimeBlockPlacement> b) =>
+        a.Count == b.Count && a.Zip(b).All(pair =>
+            pair.First.ProfileId == pair.Second.ProfileId && pair.First.Orientation == pair.Second.Orientation);
 
     /// <summary>
     /// The 即時翻譯 shortcut pressed while blocks are being framed: the edit bar's 開始翻譯 (#324).
@@ -870,6 +1435,7 @@ internal sealed class RealtimeSessionController
         // Set before the mode switch renders, so the capsule appears with the pair already in it
         // rather than showing the placeholder for a frame.
         control.SetLanguages(request.SourceLanguage, request.TargetLanguage);
+        control.SetProvider(request.Provider);
         control.SetMode(RealtimeControlMode.Running);
         control.BringToFront();
         _stayOnTop.Start();
@@ -881,7 +1447,9 @@ internal sealed class RealtimeSessionController
     // Ids are positions in _blocks: the session and the overlays are both built from this list, so a
     // result arriving for region 1 is for whatever block is second in it.
     private List<RealtimeRegion> Regions() => _blocks
-        .Select((block, index) => new RealtimeRegion(index, block.Bounds, block.Mode, block.Orientation))
+        .Select((block, index) => new RealtimeRegion(
+            index, block.Bounds, SettingsService.Instance.Current.Realtime.ResolveProfile(block.ProfileId),
+            block.Orientation))
         .ToList();
 
     /// <summary>
@@ -912,12 +1480,17 @@ internal sealed class RealtimeSessionController
                 look.TextColor, look.ScrimColor, look.ScrimOpacity,
                 look.NaturalBackground,
                 look.SampleTextColor,
-                region.Mode, look.Border, look.BorderColor, region.Orientation,
+                region.Profile.Layout, look.Border, look.BorderColor, region.Orientation,
                 compared ? copies![region.Id] : null, compared ? block.CompareScale : 1.0,
-                look.FixedFontSize);
+                look.FixedFontSize, region.Profile.Align);
+            // Before it is shown, so a block built again while hidden (a language change, 原文對照)
+            // never draws for a frame.
+            window.SetTranslationHidden(_hiding.Hidden);
             _blockWindows[region.Id] = window;
             window.Show();
         }
+        // Built again under an open 模式 panel (a language change, 原文對照): named again.
+        ShowMarkers();
     }
 
     /// <summary>
@@ -936,13 +1509,47 @@ internal sealed class RealtimeSessionController
             block.Bounds.X + offsets[index].X, block.Bounds.Y + offsets[index].Y))];
     }
 
-    private static void SaveControlBarCollapsed(bool collapsed)
+    private static void SaveControlBarDock(RealtimeBarDockChange dock)
     {
         var settings = SettingsService.Instance;
-        if (settings.Current.Realtime.ControlBarCollapsed == collapsed) return;
-        settings.Current.Realtime.ControlBarCollapsed = collapsed;
+        var realtime = settings.Current.Realtime;
+        if (realtime.ControlBarDocked == dock.Docked &&
+            realtime.ControlBarDockTop == dock.Top) return;
+
+        realtime.ControlBarDocked = dock.Docked;
+        realtime.ControlBarDockTop = dock.Top;
         settings.Save();
     }
+
+    /// <summary>
+    /// The tray's 顯示浮動視窗列: the floating bar undocked and put where it can be seen and reached —
+    /// the way back for a bar docked against an edge the user can no longer find (#459).
+    /// </summary>
+    public void ShowControlBar()
+    {
+        if (_control is not { } control) return;
+
+        Log.Info("Realtime bar shown from the tray");
+        control.ShowFromTray();
+    }
+
+    /// <summary>
+    /// The 原文對照 shortcut (#398): the bar's button, pressed from wherever the user is.
+    /// </summary>
+    /// <remarks>
+    /// The same toggle as the button, so the two cannot drift apart. Nothing here takes the
+    /// foreground: the windows it rebuilds are shown without activation and the bar is only
+    /// re-stacked, so the game the key was pressed in keeps the keyboard.
+    /// </remarks>
+    public void ToggleCompareFromShortcut()
+    {
+        if (!IsActive) return;
+        ToggleCompareDisplay();
+    }
+
+    /// <summary>Says on the bar why a shortcut that belongs to the session did nothing.</summary>
+    public void ShowShortcutProblem(string message) =>
+        _control?.ShowMessage(message, RealtimeMessageKind.Failure);
 
     /// <summary>
     /// Switches 對照顯示, from the bar or the capsule, without ending anything.
@@ -1046,6 +1653,10 @@ internal sealed class RealtimeSessionController
         if (string.Equals(source, request.SourceLanguage, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(target, request.TargetLanguage, StringComparison.OrdinalIgnoreCase)) return;
 
+        // The new pair starts the loops on what the session holds, so modes changed a moment ago
+        // go to it first.
+        FlushProfiles();
+
         var paused = session.IsPaused;
         var updated = request with { SourceLanguage = source, TargetLanguage = target };
         _request = updated;
@@ -1077,6 +1688,254 @@ internal sealed class RealtimeSessionController
             request.SourceLanguage, request.TargetLanguage, source, target, rebuilt, paused);
 
         LanguagesChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Raised after the floating bar changed the session's translation service, once the new one is
+    /// in the settings file — for the page whose picker shows it.
+    /// </summary>
+    public event EventHandler? ProviderChanged;
+
+    /// <summary>
+    /// Switches the translation service from the running capsule, without ending anything.
+    /// </summary>
+    /// <remarks>
+    /// <para>Written to <c>Realtime.Provider</c> on the press, as a change of languages is, and only
+    /// there: 即時翻譯 keeps its service apart from the one the rest of the application uses.</para>
+    ///
+    /// <para>The overlays are emptied rather than rebuilt. The service decides nothing about how a
+    /// window draws, so the windows can stay; what they were showing is the old service's wording,
+    /// and the session fences anything still in flight, so they stay empty until the new service's
+    /// first answer arrives — at once from the cache for lines it has translated before.</para>
+    ///
+    /// <para>Paused, the session stays paused; 繼續 starts on the new service.</para>
+    /// </remarks>
+    private void ChangeProvider(Models.TranslationProvider provider)
+    {
+        if (_request is not { } request || _control is not { } control || _session is not { } session) return;
+
+        // The bar is off the screen while a capture stands on the session — see ChangeLanguages.
+        if (_interlude.HideLayers || !IsTranslating) return;
+
+        provider = Models.LanguageData.CurrentProvider(provider);
+        if (!RealtimeProviderSwitch.IsChange(request.Provider, provider)) return;
+
+        // The new service starts the loops on what the session holds, so modes changed a moment ago
+        // go to it first.
+        FlushProfiles();
+
+        var paused = session.IsPaused;
+        _request = request with { Provider = provider };
+
+        var settings = SettingsService.Instance;
+        RealtimeProviderSwitch.Remember(settings.Current, provider);
+        settings.Save();
+
+        // First, so nothing the old service still had in flight can be drawn.
+        Volatile.Write(ref _visibleGeneration, session.ChangeProvider(provider));
+
+        foreach (var window in _blockWindows.Values)
+            window.SetLines([]);
+        _shownLines.Clear();
+
+        control.SetProvider(provider);
+        if (!paused) _loadingHint?.Wait(session.ModelsLoading);
+
+        Log.Info(
+            "Realtime provider switched mid-session: {Old} -> {New} (paused: {Paused})",
+            request.Provider, provider, paused);
+
+        ProviderChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Puts every block on <paramref name="fromId"/> — this sitting's, while framing or translating,
+    /// and the blocks kept for the next — on <paramref name="toId"/>, a mode just split off that
+    /// preset on the page (the user's call: what is changed there is meant for what is on screen).
+    /// </summary>
+    /// <remarks>
+    /// Called on the dispatcher straight after the new mode is stored, so the blocks move onto it in
+    /// the same pass that reads them again; the deferred <see cref="ApplyProfiles"/> the store raised
+    /// then finds nothing left to change.
+    /// </remarks>
+    public void FollowProfile(string fromId, string toId)
+    {
+        _blocks = RealtimeProfileEditing.Follow(_blocks, fromId, toId);
+        if (_remembered is { } kept)
+            _remembered = kept with { Blocks = RealtimeProfileEditing.Follow(kept.Blocks, fromId, toId) };
+        _edit?.SetProfileChoices(RealtimeProfileEditing.Choices(SettingsService.Instance.Current.Realtime.Profiles), (fromId, toId));
+        ApplyProfiles();
+        // At once: the press made a mode and moved the blocks onto it, and the user is watching for
+        // the change it carried.
+        FlushProfiles();
+    }
+
+    // Raised by whoever saved the modes, on whatever thread that was; the work is the dispatcher's.
+    private void OnRealtimeProfilesChanged(object? sender, EventArgs e) =>
+        System.Windows.Application.Current?.Dispatcher.BeginInvoke(ApplyProfiles);
+
+    /// <summary>
+    /// Raised on the dispatcher when which blocks there are, or which mode one is on, may have
+    /// changed — chosen on the 模式 panel or a block's own list, moved onto a mode just split off its
+    /// preset, put back on 標準 when its mode was deleted, or a block drawn or removed while framing —
+    /// for the panel to show it.
+    /// </summary>
+    public event EventHandler? BlocksChanged;
+
+    /// <summary>
+    /// Raised with a block's position when the user presses it on the edit layer, or has just drawn
+    /// it: the 模式 panel turns to that block.
+    /// </summary>
+    public event EventHandler<int>? BlockFocused;
+
+    /// <summary>
+    /// Raised with the position a block had on the edit layer, before <see cref="BlocksChanged"/>
+    /// reports it gone: the 模式 panel keeps its place among the blocks left.
+    /// </summary>
+    public event EventHandler<int>? BlockRemoved;
+
+    /// <summary>Whether blocks are being framed on the edit layer.</summary>
+    public bool IsFraming => _edit is not null;
+
+    /// <summary>
+    /// The blocks the 模式 panel tunes, in order — being translated, or being framed; 區塊 1 is the
+    /// first. Empty otherwise.
+    /// </summary>
+    public IReadOnlyList<RealtimeBlockPlacement> PanelBlocks => IsTranslating || IsFraming ? _blocks : [];
+
+    /// <summary>
+    /// Puts block <paramref name="index"/> on <paramref name="profileId"/> from the 模式 panel,
+    /// without ending anything.
+    /// </summary>
+    /// <remarks>
+    /// The answer new blocks start on goes with it, as choosing a block's mode on the edit layer
+    /// does: either way it is the user telling this sitting what they are watching. While framing,
+    /// the edit layer makes the change itself, as a pick from the block's own list — that is where
+    /// the blocks live until translation starts, and the one path keeps the two from disagreeing.
+    /// </remarks>
+    public void SetBlockProfile(int index, string profileId)
+    {
+        if (_edit is { } edit)
+        {
+            Log.Info("Realtime block {Block} switched mode from the mode panel while framing", index);
+            edit.SetBlockProfile(index, profileId);
+            return;
+        }
+
+        if (!IsTranslating || index < 0 || index >= _blocks.Count) return;
+
+        var settings = SettingsService.Instance;
+        var realtime = settings.Current.Realtime;
+        profileId = realtime.KnownProfileId(profileId);
+        if (_blocks[index].ProfileId == profileId) return;
+
+        Log.Info("Realtime block {Block} switched mode mid-session to {Profile:l}", index,
+            Models.RealtimePresets.IsPreset(profileId) ? profileId : "custom");
+        _blocks[index] = _blocks[index] with { ProfileId = profileId };
+        if (realtime.NewBlockProfile != profileId)
+        {
+            realtime.NewBlockProfile = profileId;
+            settings.Save();
+        }
+        ApplyProfiles();
+    }
+
+    /// <summary>
+    /// Names every block on screen and outlines <paramref name="selected"/> — while the 模式 panel is
+    /// open, so 區塊 2 on the panel is a block the user can find. One block is marked as well, so the
+    /// panel and the screen read the same however many blocks there are.
+    /// </summary>
+    public void MarkBlocks(int? selected)
+    {
+        _marking = true;
+        _markedBlock = selected;
+        ShowMarkers();
+    }
+
+    /// <summary>Takes the names off the blocks again.</summary>
+    public void UnmarkBlocks()
+    {
+        _marking = false;
+        _markedBlock = null;
+        ShowMarkers();
+    }
+
+    /// <summary>Puts away a block's open list of modes on the edit layer, if there is one.</summary>
+    public void DismissFramingMenu() => _edit?.TryDismissMenu();
+
+    private void ShowMarkers()
+    {
+        // While framing the blocks are the edit layer's, and so are their names.
+        if (_edit is { } edit)
+        {
+            edit.SetMarkers(_marking && _blocks.Count > 0, _markedBlock);
+            return;
+        }
+
+        bool shown = _marking && _blockWindows.Count > 0;
+        foreach (var (id, window) in _blockWindows)
+            window.SetMarker(
+                shown ? LocalizationService.Format("S.Realtime.BlockNumber", id + 1) : null,
+                id == _markedBlock);
+    }
+
+    /// <summary>
+    /// Hands the modes as they are now to the session — at once, rather than when they have rested
+    /// (<see cref="ProfilesSettle"/>). Called before anything that starts the loops again on what
+    /// the session holds (繼續, a language change), so they do not start on the modes from before.
+    /// </summary>
+    private void FlushProfiles()
+    {
+        _profilesSettle.Stop();
+        if (_session is not { } session || !IsActive) return;
+
+        if (session.ChangeProfiles(Regions()) && IsTranslating && !session.IsPaused)
+            _loadingHint?.Wait(session.ModelsLoading);
+    }
+
+    /// <summary>
+    /// Puts every block on what its mode says now, after the modes were changed on the page, without
+    /// ending anything.
+    /// </summary>
+    /// <remarks>
+    /// <para>A block whose mode was deleted goes back to 標準 — on the block itself, so the edit layer
+    /// and the next sitting show it there too. Each overlay is redrawn in its mode's layout at once,
+    /// and the session reads every block again on the new values — see
+    /// <see cref="RealtimeTranslationSession.ChangeProfiles"/>, which does nothing when no block's
+    /// values really changed.</para>
+    ///
+    /// <para>The direction is not touched: it is not part of a mode.</para>
+    /// </remarks>
+    private void ApplyProfiles()
+    {
+        if (_session is not { } session) return;
+
+        var realtime = SettingsService.Instance.Current.Realtime;
+        _blocks = [.. _blocks.Select(block => block with { ProfileId = realtime.KnownProfileId(block.ProfileId) })];
+
+        // While framing, the layer's lists and buttons follow — a mode added or renamed on the page
+        // is offered at once, one deleted takes its blocks to 標準 there too. It reports its blocks
+        // back through BlocksChanged, which brings _blocks into line with what it shows.
+        _edit?.SetProfileChoices(RealtimeProfileEditing.Choices(realtime.Profiles));
+
+        var regions = Regions();
+        foreach (var region in regions)
+            if (_blockWindows.TryGetValue(region.Id, out var window))
+                window.SetLayout(region.Profile.Layout, region.Profile.Align);
+
+        BlocksChanged?.Invoke(this, EventArgs.Empty);
+
+        // A running session reads again once the modes have rested — see ProfilesSettle. Paused or
+        // framing, nothing is read, so the session only has to remember them, and does at once.
+        if (IsTranslating && !session.IsPaused)
+        {
+            _profilesSettle.Stop();
+            _profilesSettle.Start();
+        }
+        else
+        {
+            FlushProfiles();
+        }
     }
 
     /// <summary>
@@ -1290,7 +2149,11 @@ internal sealed class RealtimeSessionController
 
         if (!WgcCapability.IsCaptureSupported)
         {
-            refusal = "S.Realtime.WindowCaptureUnsupported";
+            // Pressed again after this run found the component missing: the same answer as the
+            // first time, not the older one about the Windows version.
+            refusal = WgcCapability.IsComponentMissing
+                ? "S.Realtime.CaptureComponentMissing"
+                : "S.Realtime.RealtimeUnsupported";
             Log.Info("Realtime window capture unavailable: this system does not support it");
             return null;
         }
@@ -1317,6 +2180,10 @@ internal sealed class RealtimeSessionController
         {
             refusal = outcome switch
             {
+                // Not the display-mode advice: a report came from someone who pressed 開始翻譯 for
+                // twenty minutes, restarting their game in between, on a Windows that could not
+                // capture any window at all.
+                WindowCaptureOutcome.Unavailable => "S.Realtime.CaptureComponentMissing",
                 WindowCaptureOutcome.Blank => "S.Realtime.WindowCaptureFullscreen",
                 WindowCaptureOutcome.NoFrame => "S.Realtime.WindowCaptureNoFrame",
                 _ => "S.Realtime.WindowCaptureFailed"
@@ -1355,10 +2222,60 @@ internal sealed class RealtimeSessionController
 
     // ── Session callbacks (raised on the polling thread) ─────────────────────────────────────────
 
-    private void OnRegionUpdated(object? sender, RealtimeRegionUpdate update) =>
-        OnDispatcher(() =>
+    // Ahead of the dispatcher's background work, unlike the other callbacks here. Background items
+    // wait for the interface to have nothing else to do, and while a session runs it is animating
+    // something at every frame. Measured over a page being scrolled, the update that takes a
+    // translation off the screen was handed over within a poll and then waited 0.5–1.5 seconds to
+    // run, which is the whole of the scroll it was for.
+    // Only the newest update of each block waits here, and one more is put on the screen only after
+    // the last has been: a scroll followed frame by frame (滾動時隱藏譯文 off) hands one over every
+    // poll, and a redraw can take longer than a poll — measured at 75–90 ms against polls 60 ms
+    // apart on the first scroll of a sitting. Each queued at Normal, they ran back to back ahead of
+    // the render, and the translation stood still for the whole scroll before jumping to its text.
+    // One already out of date is turned away rather than kept in a block's place — see
+    // RealtimePendingUpdates.
+    private readonly RealtimePendingUpdates _pendingUpdates = new();
+    private readonly object _pendingUpdatesLock = new();
+    private bool _pendingUpdatesQueued;
+    private bool _awaitingUpdateFrame;
+    private long _awaitingUpdateFrameSince;
+
+    // How long a frame is waited for before the next update goes ahead regardless, should none come.
+    private const int UpdateFrameWaitMs = 250;
+
+    private void OnRegionUpdated(object? sender, RealtimeRegionUpdate update)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null) return;
+        if (!_pendingUpdates.Offer(update, Volatile.Read(ref _visibleGeneration))) return;
+        lock (_pendingUpdatesLock)
         {
-            if (update.Generation != Volatile.Read(ref _visibleGeneration)) return;
+            if (_pendingUpdatesQueued) return;
+            if (_awaitingUpdateFrame && Environment.TickCount64 - _awaitingUpdateFrameSince < UpdateFrameWaitMs) return;
+            _pendingUpdatesQueued = true;
+        }
+        dispatcher.BeginInvoke(DispatcherPriority.Normal, ApplyPendingUpdates);
+    }
+
+    private void ApplyPendingUpdates()
+    {
+        // Let go of first, so an update offered while these are taken queues another look. Waiting
+        // from before the redraw, not after it: one that comes during the redraw would otherwise run
+        // straight after it, ahead of the frame.
+        lock (_pendingUpdatesLock)
+        {
+            _pendingUpdatesQueued = false;
+            _awaitingUpdateFrame = true;
+            _awaitingUpdateFrameSince = Environment.TickCount64;
+        }
+        var updates = _pendingUpdates.Take();
+
+        var drawn = false;
+        foreach (var update in updates)
+        {
+            // Refused from a pass before a pause or a language change (the generation), and from a
+            // block's loop that a change of mode has since replaced — see RealtimeRegionUpdate.IsCurrent.
+            if (!update.IsCurrent(Volatile.Read(ref _visibleGeneration))) continue;
 
             // The user may have gone back to edit mode while this pass was in flight; its window is
             // gone and the result belongs to a layout that no longer exists.
@@ -1366,8 +2283,42 @@ internal sealed class RealtimeSessionController
             {
                 window.SetLines(update.Lines);
                 _shownLines[update.RegionId] = update.Lines;
+                drawn = true;
             }
-        });
+        }
+        if (!drawn)
+        {
+            ReleaseUpdateFrame();
+            return;
+        }
+
+        // The next frame is the one this is drawn in; whatever came meanwhile waits for it.
+        lock (_pendingUpdatesLock)
+        {
+            _awaitingUpdateFrame = true;
+            _awaitingUpdateFrameSince = Environment.TickCount64;
+        }
+        System.Windows.Media.CompositionTarget.Rendering -= OnUpdateFrame;
+        System.Windows.Media.CompositionTarget.Rendering += OnUpdateFrame;
+    }
+
+    private void OnUpdateFrame(object? sender, EventArgs e)
+    {
+        System.Windows.Media.CompositionTarget.Rendering -= OnUpdateFrame;
+        ReleaseUpdateFrame();
+    }
+
+    // Nothing waits for a frame any more; whatever came meanwhile goes ahead.
+    private void ReleaseUpdateFrame()
+    {
+        lock (_pendingUpdatesLock)
+        {
+            _awaitingUpdateFrame = false;
+            if (_pendingUpdates.IsEmpty || _pendingUpdatesQueued) return;
+            _pendingUpdatesQueued = true;
+        }
+        System.Windows.Application.Current?.Dispatcher.BeginInvoke(DispatcherPriority.Normal, ApplyPendingUpdates);
+    }
 
     private void OnSessionFailed(object? sender, string message) =>
         OnDispatcher(() => _control?.ShowMessage(message, RealtimeMessageKind.Failure));
@@ -1395,6 +2346,10 @@ internal sealed class RealtimeSessionController
 
     private void CloseEditWindow()
     {
+        // The 模式 panel first, while the layer whose blocks it names is still here to take the
+        // names off: it was opened for these blocks, and the bar is about to change its mode anyway.
+        if (_edit is not null) _control?.CloseProfiles();
+
         // Before the close, always: WPF closes owned windows with their owner, so leaving this set
         // would take the control bar down with the edit layer.
         if (_control is { } control && ReferenceEquals(control.Owner, _edit))

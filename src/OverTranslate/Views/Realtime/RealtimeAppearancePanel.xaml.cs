@@ -29,7 +29,7 @@ namespace OverTranslate.Views.Realtime;
 /// redraws its overlays with it. A colour or an opacity is only a change once it is let go — see
 /// <see cref="ColorPicker"/> — because each one rebuilds every overlay on the screen.</para>
 ///
-/// <para>A window of its own, like the language lists, and for the same reason: the capsule never
+/// <para>A window of its own, like the translation panel, and for the same reason: the capsule never
 /// takes activation, and a Popup inside it would get no keyboard. Unlike the lists this one does not
 /// take the foreground when it opens either — everything on it is worked with the mouse, and pulling
 /// the focus off a full-screen game to show it could minimise the game. Only a click in one of the
@@ -41,7 +41,7 @@ namespace OverTranslate.Views.Realtime;
 /// it — see RealtimeControlWindow.</para>
 ///
 /// <para>Nothing about the session's rules for its own windows is special-cased, for the reason the
-/// language list gives: a visible, topmost, unowned window of this process is left out of every
+/// translation panel gives: a visible, topmost, unowned window of this process is left out of every
 /// frame and raised over the overlays by the session's once-a-second re-assert.</para>
 /// </remarks>
 internal partial class RealtimeAppearancePanel : Window
@@ -64,6 +64,7 @@ internal partial class RealtimeAppearancePanel : Window
     // Set while stored values are being put on the controls, so that is not taken for the user.
     private bool _showing;
     private bool _draggingOpacity;
+    private bool _draggingDockHandleOpacity;
 
     // The colour picker that is open, and the swatch it was opened from; one at a time.
     private ColorPicker? _openPicker;
@@ -121,6 +122,22 @@ internal partial class RealtimeAppearancePanel : Window
             Persist(r => r.ScrimOpacity = CurrentOpacity);
         }));
 
+        // 箭頭按鈕 the same way, except that a handle on the screen follows every step, stored or
+        // not — including the stored value being put back on the slider, by a reset.
+        DockHandleOpacitySlider.ValueChanged += (_, _) =>
+        {
+            DockHandleOpacityValue.Text = $"{CurrentDockHandleOpacity}%";
+            SettingsService.Instance.NotifyRealtimeDockHandleOpacity(CurrentDockHandleOpacity);
+            if (_showing || _draggingDockHandleOpacity) return;
+            Persist(r => r.DockHandleOpacity = CurrentDockHandleOpacity);
+        };
+        DockHandleOpacitySlider.AddHandler(Thumb.DragStartedEvent, new DragStartedEventHandler((_, _) => _draggingDockHandleOpacity = true));
+        DockHandleOpacitySlider.AddHandler(Thumb.DragCompletedEvent, new DragCompletedEventHandler((_, _) =>
+        {
+            _draggingDockHandleOpacity = false;
+            Persist(r => r.DockHandleOpacity = CurrentDockHandleOpacity);
+        }));
+
         PreviewMouseLeftButtonDown += OnPreviewMouseLeftButtonDown;
         PreviewMouseLeftButtonUp += OnPreviewMouseLeftButtonUp;
         PreviewKeyUp += OnPreviewKeyUp;
@@ -131,6 +148,10 @@ internal partial class RealtimeAppearancePanel : Window
     public event EventHandler? AppearanceChanged;
 
     private int CurrentOpacity => RealtimeSubtitleColors.ClampOpacity((int)Math.Round(OpacitySlider.Value));
+
+    private int CurrentDockHandleOpacity => Math.Clamp(
+        (int)Math.Round(DockHandleOpacitySlider.Value),
+        RealtimeSettings.MinDockHandleOpacity, RealtimeSettings.MaxDockHandleOpacity);
 
     protected override void OnSourceInitialized(EventArgs e)
     {
@@ -183,26 +204,25 @@ internal partial class RealtimeAppearancePanel : Window
 
         int Physical(double dip) => (int)Math.Round(dip * screenScale);
 
-        // Decided once, on the first placement: a panel that flipped sides as a picker opened would
-        // move out from under the pointer that opened it.
-        if (!_placed) _opensUp = _bar.Top - _screen.Top >= _screen.Bottom - _bar.Bottom;
-
         // The window is made as tall as the panel with a picker open, and never resizes after: a
         // picker opening or closing only lays the panel out again inside it, against the capsule's
         // side. Resizing it with the panel showed a frame of the old layout in the new size — the
         // panel cut off — before the new layout was drawn.
         var margin = RootChrome.Margin;
         double tallest = TallestChromeHeight();
-        RootChrome.VerticalAlignment = _opensUp ? VerticalAlignment.Bottom : VerticalAlignment.Top;
-        Height = tallest * relative + margin.Top + margin.Bottom;
 
         int chromeWidth = Physical(Chrome.ActualWidth);
         int chromeHeight = Physical(tallest);
         int gap = Physical(Gap);
 
-        int chromeTop = _opensUp
-            ? Math.Max(_screen.Top, _bar.Top - gap - chromeHeight)
-            : Math.Min(_bar.Bottom + gap, Math.Max(_screen.Top, _screen.Bottom - chromeHeight));
+        // Decided once, on the first placement: a panel that flipped sides as a picker opened would
+        // move out from under the pointer that opened it.
+        (_opensUp, int chromeTop) = PlaceVertically(
+            _bar.Top, _bar.Bottom, _screen.Top, _screen.Bottom, chromeHeight, gap, _placed ? _opensUp : null);
+
+        RootChrome.VerticalAlignment = _opensUp ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+        Height = tallest * relative + margin.Top + margin.Bottom;
+
         int chromeLeft = Math.Clamp(
             _bar.Right - chromeWidth, _screen.Left, Math.Max(_screen.Left, _screen.Right - chromeWidth));
 
@@ -213,6 +233,26 @@ internal partial class RealtimeAppearancePanel : Window
         _placed = true;
 
         Opacity = 1;
+    }
+
+    /// <summary>
+    /// Which side of the capsule the panel opens on, and the top of the window's panel area, in
+    /// physical pixels. <paramref name="height"/> is the panel with a picker open, the window's height.
+    /// </summary>
+    /// <remarks>
+    /// The side where that height fits, above first; where neither does, the side with more room. The
+    /// window is always set against the capsule and never pushed back onto the screen: the panel sits at
+    /// the window's capsule end, so a window pushed down from the top edge put the panel over the
+    /// capsule (a bar moved near the top of the screen). Past the far edge goes only the room a picker
+    /// would need, as the language menu does.
+    /// </remarks>
+    internal static (bool OpensUp, int ChromeTop) PlaceVertically(
+        int barTop, int barBottom, int screenTop, int screenBottom, int height, int gap, bool? decided)
+    {
+        int above = barTop - gap - screenTop;
+        int below = screenBottom - barBottom - gap;
+        bool up = decided ?? (above >= height || (below < height && above >= below));
+        return (up, up ? barTop - gap - height : barBottom + gap);
     }
 
     /// <summary>
@@ -246,6 +286,7 @@ internal partial class RealtimeAppearancePanel : Window
         OpacitySlider.Value = RealtimeSubtitleColors.ClampOpacity(realtime.ScrimOpacity);
         BorderMode.IsSecondSelected = realtime.BorderColorMode == RealtimeBorderColorMode.Fixed;
         BorderToggle.IsChecked = realtime.BorderEnabled;
+        DockHandleOpacitySlider.Value = realtime.DockHandleOpacity;
         _showing = false;
 
         Render();
@@ -294,6 +335,7 @@ internal partial class RealtimeAppearancePanel : Window
         OpacityRow.IsEnabled = !realtime.NaturalBackgroundEnabled;
         OpacityRow.Opacity = OpacityRow.IsEnabled ? 1 : 0.45;
         OpacityValue.Text = $"{CurrentOpacity}%";
+        DockHandleOpacityValue.Text = $"{CurrentDockHandleOpacity}%";
 
         BorderMode.IsEnabled = realtime.BorderEnabled;
         BorderMode.Opacity = BorderMode.IsEnabled ? 1 : 0.45;
@@ -302,7 +344,8 @@ internal partial class RealtimeAppearancePanel : Window
         // border turned off — has nothing left to set.
         if (_openSwatch is { IsEnabled: false }) ClosePicker();
 
-        ResetBtn.IsEnabled = !realtime.HasDefaultAppearance(CurrentOpacity);
+        ResetBtn.IsEnabled = !realtime.HasDefaultAppearance(
+            CurrentOpacity, shownDockHandleOpacity: CurrentDockHandleOpacity);
     }
 
     private static void ShowSwatch(Button button, Border chip, TextBlock? code, Color color, bool enabled)
@@ -375,7 +418,7 @@ internal partial class RealtimeAppearancePanel : Window
         // The activation that hands this window the keyboard also puts WPF's focus back where the
         // window last had it — nowhere — after the press has already given it to the box, so the box
         // showed a caret and took no keys. Given again once the handoff has settled; the same story
-        // RealtimeLanguageMenu.FocusWhenReady tells of its search box.
+        // RealtimeTranslationPanel.FocusWhenReady tells of its search box.
         FocusWhenReady(box, attemptsLeft: 8);
     }
 
@@ -463,7 +506,7 @@ internal partial class RealtimeAppearancePanel : Window
     // ── Foreground ───────────────────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// Makes this the window the keyboard talks to; see RealtimeLanguageMenu.TakeForeground for why
+    /// Makes this the window the keyboard talks to; see RealtimeTranslationPanel for why
     /// the foreground thread's input queue is shared for the call.
     /// </summary>
     /// <remarks>

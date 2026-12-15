@@ -93,6 +93,13 @@ public record OcrTextBlock(
     /// "not a column" is the thing it means.</para>
     /// </remarks>
     public bool RunsAcross { get; init; }
+
+    /// <summary>
+    /// What a live block in 自動 took this group for: a passage read straight through, or one of a
+    /// set of separate items — see <see cref="Realtime.RealtimeAutoLayout"/>. Null everywhere else.
+    /// Ported from upstream with realtime translation.
+    /// </summary>
+    public Realtime.RealtimeBlockMode? ReadAs { get; init; }
 }
 
 public class OcrService : IDisposable
@@ -153,6 +160,16 @@ public class OcrService : IDisposable
     private static async Task<List<OcrTextBlock>> LevelCrowdedTilts(Task<List<OcrTextBlock>> groups) =>
         TiltedOverlap.Level(await groups);
 
+    // On the live screen's way out: a block with a NaN or infinite box is no place on the page, and
+    // an overlay handed one tore the session down — see Layout.DrawableBox (ported from upstream).
+    private static List<OcrTextBlock> OnlyDrawable(List<OcrTextBlock> blocks)
+    {
+        var kept = Layout.DrawableBox.Only(blocks, out int dropped);
+        if (dropped > 0)
+            Log.Warn("Dropped {Dropped} of {Count} recognised blocks with a NaN or infinite box", dropped, blocks.Count);
+        return kept;
+    }
+
     /// <summary>
     /// Recognises only if the engine has a free slot right now, returning null instead of queueing.
     /// For callers watching a live screen, where a queued pass would be answering a frame that has
@@ -165,12 +182,28 @@ public class OcrService : IDisposable
     /// vertical pipeline — see <see cref="TryRecognizeVerticalAsync"/>; the mode does not reach that
     /// path because horizontal row thresholds do not describe column geometry.
     /// </param>
-    public async Task<List<OcrTextBlock>?> TryRecognizeAsync(
+    public Task<List<OcrTextBlock>?> TryRecognizeAsync(
         Bitmap bitmap,
         string sourceLanguage,
         int? maxDetectSize = null,
         CancellationToken cancellationToken = default,
         Realtime.RealtimeBlockMode mode = Realtime.RealtimeBlockMode.Panel,
+        Realtime.RealtimeTextOrientation orientation = Realtime.RealtimeTextOrientation.Horizontal) =>
+        TryRecognizeAsync(
+            bitmap, sourceLanguage, maxDetectSize, cancellationToken,
+            Realtime.ResolvedProfile.ForLayout(mode), orientation);
+
+    /// <inheritdoc cref="TryRecognizeAsync(Bitmap, string, int?, CancellationToken, Realtime.RealtimeBlockMode, Realtime.RealtimeTextOrientation)"/>
+    /// <param name="profile">
+    /// The live region's mode, as the pipeline runs it (ported from upstream). Read only by text
+    /// written across: the column path groups on its own figures whatever the mode says.
+    /// </param>
+    public async Task<List<OcrTextBlock>?> TryRecognizeAsync(
+        Bitmap bitmap,
+        string sourceLanguage,
+        int? maxDetectSize,
+        CancellationToken cancellationToken,
+        Realtime.ResolvedProfile profile,
         Realtime.RealtimeTextOrientation orientation = Realtime.RealtimeTextOrientation.Horizontal)
     {
         if (!OcrLanguageRouter.IsSupported(sourceLanguage))
@@ -181,7 +214,7 @@ public class OcrService : IDisposable
         {
             var columns = await TryRecognizeVerticalAsync(
                 engine, bitmap, OcrLanguageRouter.Normalize(sourceLanguage), maxDetectSize, cancellationToken);
-            return columns is null ? null : TiltedOverlap.Level(columns);
+            return columns is null ? null : OnlyDrawable(TiltedOverlap.Level(columns));
         }
 
         var blocks = await engine.TryRecognizeAsync(
@@ -192,16 +225,11 @@ public class OcrService : IDisposable
 
         // Before grouping, and that is the whole point of doing it here rather than in the caller.
         // Grouping merges boxes that overlap, and a scenery box sitting across a subtitle is merged
-        // into it: measured on a 1623x206 region, a 220px box reading "EIN" was joined to the real
-        // 136px line "Arisa's a big meanie.", and the merged box — 220px in a 206px block — was
-        // then thrown out as a collapse, taking the subtitle with it. Filtered afterwards the
-        // subtitle is already tied to the noise and cannot be recovered.
+        // into it, then thrown out as a collapse, taking the subtitle with it.
         //
         // The live-screen path's own profile, and deliberately not the screenshot side's Standard.
-        // There is no toolbar in front of a running video, so there is no CaptureLayoutMode to
-        // honour here; taking one would mean a mode the user chose for a still capture silently
-        // steering frames it was never asked about.
-        return TiltedOverlap.Level(GroupRealtime(blocks, bitmap.Height, mode));
+        return OnlyDrawable(TiltedOverlap.Level(
+            GroupRealtime(blocks, bitmap.Height, profile, edges: new Ocr.PanelEdges(bitmap))));
     }
 
     /// <summary>Reads original-frame columns without queueing a busy realtime engine.</summary>
@@ -246,30 +274,156 @@ public class OcrService : IDisposable
     /// </param>
     internal static List<OcrTextBlock> GroupRealtime(List<OcrTextBlock> blocks, double frameHeight,
         Realtime.RealtimeBlockMode mode, GroupingTrace? trace = null,
-        List<OcrTextBlockGrouper.NextLineDecision>? decisions = null)
+        List<OcrTextBlockGrouper.NextLineDecision>? decisions = null) =>
+        GroupRealtime(blocks, frameHeight, Realtime.ResolvedProfile.ForLayout(mode), trace, decisions);
+
+    /// <inheritdoc cref="GroupRealtime(List{OcrTextBlock}, double, Realtime.RealtimeBlockMode, GroupingTrace?, List{OcrTextBlockGrouper.NextLineDecision}?)"/>
+    /// <param name="profile">The block's mode: its layout, and the figures each grouper runs on.</param>
+    /// <param name="edges">
+    /// The frame the blocks were read from, for the panel grouper to tell a panel's frame between
+    /// two boxes on a row — see <see cref="Ocr.PanelEdges"/>. Only the panel grouper asks: the
+    /// dialogue grouper joins whole rows into passages and is left as it was measured.
+    /// </param>
+    internal static List<OcrTextBlock> GroupRealtime(List<OcrTextBlock> blocks, double frameHeight,
+        Realtime.ResolvedProfile profile, GroupingTrace? trace = null,
+        List<OcrTextBlockGrouper.NextLineDecision>? decisions = null, Ocr.PanelEdges? edges = null)
     {
         // Tilted cards are levelled for the grouping rules and given back upright afterwards — see
         // Ocr.TiltedLayout. Before the filters, which read only text, confidence and Bounds, so that
         // the harness trace below registers the same instances the groupers then see.
         blocks = TiltedLayout.Straighten(blocks);
-        return TiltedLayout.Restore(GroupStraightened(blocks, frameHeight, mode, trace, decisions));
+        return TiltedLayout.Restore(GroupStraightened(blocks, frameHeight, profile, trace, decisions, edges));
     }
 
     private static List<OcrTextBlock> GroupStraightened(List<OcrTextBlock> blocks, double frameHeight,
-        Realtime.RealtimeBlockMode mode, GroupingTrace? trace,
-        List<OcrTextBlockGrouper.NextLineDecision>? decisions)
+        Realtime.ResolvedProfile profile, GroupingTrace? trace,
+        List<OcrTextBlockGrouper.NextLineDecision>? decisions, Ocr.PanelEdges? edges)
     {
-        var filtered = RejectUnconvincingBlocks(blocks);
-        if (mode != Realtime.RealtimeBlockMode.Subtitle)
-            return OcrTextBlockGrouper.Group(filtered, GroupingProfile.Realtime, decisions, trace);
-        trace?.RegisterBlocks(blocks);
+        // 自動 runs both groupers and keeps, cluster by cluster, the one its text calls for. Both
+        // are given what the dialogue grouper is given below: a box thrown across the whole block
+        // is thrown out by the session whichever mode read it, and taking it out first is what
+        // keeps it from being joined to a real line on the way.
+        if (profile.Merge == Realtime.RealtimeMerge.Auto)
+            return Realtime.RealtimeAutoLayout.Group(FilterForRealtime(blocks, frameHeight, profile), profile.Auto, edges);
+
+        // 不合併 is filtered as 逐項 is and 合併 as 整段 is, being drawn and read as them.
+        var filtered = IgnoreSmallText(
+            RejectUnconvincingBlocks(blocks, profile.ConfidenceFloor), profile.IgnoreSmallFraction);
+        switch (profile.Merge)
+        {
+            case Realtime.RealtimeMerge.Lines:
+                return OcrTextBlockGrouper.GroupLines(filtered, profile.PanelGrouping, decisions, trace, edges);
+            case Realtime.RealtimeMerge.Items:
+                return OcrTextBlockGrouper.Group(filtered, profile.PanelGrouping, decisions, trace, edges);
+        }
         // Remove scene-sized noise before it can contaminate a real dialogue row. Confident
         // single letters (such as a split "I") may still join; isolated ones are filtered later.
         filtered = filtered.Where(b => !Realtime.CollapsedDetection.IsCollapsed(b.Bounds.Height, frameHeight, b.Text)).ToList();
+        trace?.RegisterBlocks(blocks);
         // The dialogue grouper has rules of its own and does not go through OcrTextBlockGrouper,
         // so the readings have to be taken out for it separately. See Ocr.HorizontalRubyLines.
         return Realtime.DialogueTextGrouper.Group(
-            Ocr.HorizontalRubyLines.Drop(filtered), trace, decisions);
+            Ocr.HorizontalRubyLines.Drop(filtered), trace, decisions, profile.MaxStackGap,
+            merge: profile.Merge == Realtime.RealtimeMerge.Merged);
+    }
+
+    /// <summary>
+    /// A live frame's detected lines with the two kinds of scenery taken out: readings the
+    /// recogniser was not sure of, and boxes thrown across the whole block.
+    /// </summary>
+    internal static List<OcrTextBlock> FilterForRealtime(List<OcrTextBlock> blocks, double frameHeight) =>
+        FilterForRealtime(blocks, frameHeight, Realtime.ResolvedProfile.Standard);
+
+    /// <inheritdoc cref="FilterForRealtime(List{OcrTextBlock}, double)"/>
+    /// <remarks>
+    /// With the block's mode's confidence floor, and without the lines it says are too small to
+    /// read (過濾小字) — measured after the boxes across the block are gone, which would otherwise
+    /// count towards the frame's main text.
+    /// </remarks>
+    internal static List<OcrTextBlock> FilterForRealtime(
+        List<OcrTextBlock> blocks, double frameHeight, Realtime.ResolvedProfile profile) =>
+        IgnoreSmallText(
+            [.. RejectUnconvincingBlocks(blocks, profile.ConfidenceFloor)
+                .Where(b => !Realtime.CollapsedDetection.IsCollapsed(b.Bounds.Height, frameHeight, b.Text))],
+            profile.IgnoreSmallFraction);
+
+    /// <summary>
+    /// 過濾小字: the lines set lower than <paramref name="fraction"/> of the frame's main text,
+    /// taken out before grouping. The same list when the fraction is zero, which is every preset.
+    /// </summary>
+    /// <remarks>
+    /// <para>The main text is the size most of the frame's prose is set in — the characters of the
+    /// lines that hold more than a word or two — not its tallest line: one heading would otherwise
+    /// make the dialogue under it "small". Heights within
+    /// <see cref="Layout.RealtimeTextSizes.SameSizeReach"/> of each other are one size, as the
+    /// overlay sorts them, because a line's measured height wanders by that much on its own.</para>
+    ///
+    /// <para>Prose rather than every character because of a subtitle over a game's interface:
+    /// sixteen labels, scores and timers outnumber one subtitle line in characters, so counting
+    /// them all made the interface the main text and 50% kept every label. Counting prose, the
+    /// subtitle is the main text and the labels go. A frame with no prose at all counts everything.
+    /// MEASURED with OcrHarness --auto-probe drops over the 自動 corpus (6,620 lines): the dialogue
+    /// captures lose exactly the same lines either way at every percentage, the mixed ones lose
+    /// 147 lines at 50% rather than 83 — the labels around a subtitle — and the panel captures 10
+    /// rather than 9.</para>
+    ///
+    /// <para>What goes, by percentage, on the dialogue captures: nothing at 20%; an FPS counter, a
+    /// watermark, key hints and the odd name plate by 50%; the name plates and buttons (Auto,
+    /// Comment, SKIP) by 80%, the dialogue itself never. The readings printed over kanji (ja-ruby)
+    /// measure 0.3–0.75 of the line they
+    /// sit on, the detector's boxes being looser around small text than around large, so the
+    /// smallest go at 50% and all of them by 80%. On a page of prose under a large heading
+    /// (web-cjk-prose) the body is the main text and stays.</para>
+    /// </remarks>
+    internal static List<OcrTextBlock> IgnoreSmallText(List<OcrTextBlock> blocks, double fraction)
+    {
+        if (fraction <= 0 || blocks.Count < 2) return blocks;
+
+        double main = MainTextHeight(blocks);
+        if (main <= 0) return blocks;
+        double floor = main * fraction;
+        return blocks.All(b => b.LayoutBounds.Height >= floor)
+            ? blocks
+            : [.. blocks.Where(b => b.LayoutBounds.Height >= floor)];
+    }
+
+    // The middle height of the size that holds the most characters of prose, or of anything when
+    // no line reads as prose; a tie goes to the taller size.
+    internal static double MainTextHeight(List<OcrTextBlock> blocks)
+    {
+        var sizes = new List<List<(double Height, int Characters, bool Prose)>>();
+        foreach (var block in blocks.OrderByDescending(b => b.LayoutBounds.Height))
+        {
+            double height = block.LayoutBounds.Height;
+            if (height <= 0) continue;
+            int characters = Math.Max(1, block.Text.Count(c => !char.IsWhiteSpace(c)));
+            var line = (height, characters, ReadsAsProse(block.Text));
+            if (sizes.Count > 0 && sizes[^1][0].Height <= height * Layout.RealtimeTextSizes.SameSizeReach)
+                sizes[^1].Add(line);
+            else
+                sizes.Add([line]);
+        }
+        if (sizes.Count == 0) return 0;
+
+        bool anyProse = sizes.Any(size => size.Any(line => line.Prose));
+        var main = sizes.MaxBy(size => size.Sum(line => anyProse && !line.Prose ? 0 : line.Characters))!;
+        return main[main.Count / 2].Height;
+    }
+
+    // More than a word or two on one line: three words, or six characters of writing set without
+    // spaces — RealtimeAutoLayout's "wordy", for a single line. Korean counts in words.
+    private static bool ReadsAsProse(string text)
+    {
+        int solid = 0, unspaced = 0;
+        foreach (char c in text)
+        {
+            if (char.IsWhiteSpace(c)) continue;
+            solid++;
+            if (c is >= '぀' and <= 'ヿ' or >= '一' and <= '鿿') unspaced++;
+        }
+        if (unspaced * 2 >= Math.Max(1, solid)) return unspaced >= 6;
+        return text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            .Count(word => word.Any(char.IsLetter)) >= 3;
     }
 
     // Scenery the recogniser was not sure about. Only on this path: it is the realtime one, where
@@ -299,14 +453,17 @@ public class OcrService : IDisposable
     // of the failure this ordering exists to prevent, so "no noise admitted" is an absence of the
     // test case, not a pass. Left alone deliberately. What would reopen it is a corpus with scenery
     // sitting on a subtitle's own row.
-    internal static List<OcrTextBlock> RejectUnconvincingBlocks(List<OcrTextBlock> blocks)
+    // The floor is the block's mode's (ported from upstream with realtime modes); the default is the
+    // measured one every other caller keeps.
+    internal static List<OcrTextBlock> RejectUnconvincingBlocks(
+        List<OcrTextBlock> blocks, double floor = Realtime.ShortReadingDetection.ShortTextConfidenceFloor)
     {
         List<OcrTextBlock>? kept = null;
 
         for (var index = 0; index < blocks.Count; index++)
         {
             if (!Realtime.ShortReadingDetection.IsUnconvincingShortText(
-                    blocks[index].Text, blocks[index].Confidence))
+                    blocks[index].Text, blocks[index].Confidence, floor))
             {
                 kept?.Add(blocks[index]);
                 continue;

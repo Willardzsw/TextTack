@@ -623,6 +623,18 @@ public partial class ShellWindow : Window
     /// <summary>The 詞彙表 card over the window (upstream #228).</summary>
     public void OpenGlossary() => Glossary.Open();
 
+    /// <summary>Opens 即時翻譯's mode editor on one custom mode (ported from upstream).</summary>
+    public void OpenRealtimeProfile(string profileId) => RealtimeProfiles.Open(profileId);
+
+    /// <summary>Opens 即時翻譯's mode editor on a new custom mode.</summary>
+    public void OpenNewRealtimeProfile() => RealtimeProfiles.OpenNew();
+
+    /// <summary>Opens the rename card for one kept 即時翻譯 framing.</summary>
+    public void OpenRealtimeFramingEdit(string presetId) => RealtimeFramings.OpenEdit(presetId);
+
+    /// <summary>Opens the forget card for one kept 即時翻譯 framing.</summary>
+    public void OpenRealtimeFramingDelete(string presetId) => RealtimeFramings.OpenDelete(presetId);
+
     public void OpenDiagnosticNote(string bundlePath)
         => DiagnosticNote.Open(bundlePath);
 

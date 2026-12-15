@@ -84,7 +84,14 @@ public sealed record WindowItem(IntPtr Hwnd, string Display, string Detail, stri
 /// forget in the two cases that change the question — the block count moving, and this window
 /// closing.</para>
 ///
-/// Anything added later belongs to one of these three groups; if it is not obvious which, it is a
+/// <para><b>Kept in the settings file, per target</b> — the framing the user explicitly kept with
+/// the floating bar's 儲存框選, listed by 翻譯區域預設 on this page. It is the blocks above for a user
+/// who said so: the same minutes of dragging, kept across launches instead of until this window
+/// closes. Stored with the screen and window it was drawn on rather than offered everywhere, because
+/// those rectangles mean nothing on another monitor or over another application's window — see
+/// <see cref="Models.RealtimeFramingPreset"/>.</para>
+///
+/// Anything added later belongs to one of these four groups; if it is not obvious which, it is a
 /// preference only when the user would be annoyed to set it twice, and a parameter only when
 /// offering it back could be wrong rather than merely stale.
 /// </remarks>
@@ -121,6 +128,11 @@ public partial class RealtimePage : UserControl
     // would otherwise be a hundred writes.
     private bool _draggingOpacity;
 
+    // The same pair for 箭頭按鈕不透明度's slider. Syncing from the start: its floor is above the 0
+    // it is created at, so building the page already moves it, and that is not the user.
+    private bool _syncingDockHandleOpacity = true;
+    private bool _draggingDockHandleOpacity;
+
     // True while this page is putting the stored 顯示外觀 modes on their trays rather than the user
     // choosing one. Same failure as the two flags above, one control further on: checking a half
     // raises Checked, which would write back the value being restored.
@@ -152,6 +164,16 @@ public partial class RealtimePage : UserControl
                 _draggingOpacity = false;
                 PersistScrimOpacity();
             }));
+        DockHandleOpacitySlider.AddHandler(
+            Thumb.DragStartedEvent,
+            new DragStartedEventHandler((_, _) => _draggingDockHandleOpacity = true));
+        DockHandleOpacitySlider.AddHandler(
+            Thumb.DragCompletedEvent,
+            new DragCompletedEventHandler((_, _) =>
+            {
+                _draggingDockHandleOpacity = false;
+                PersistDockHandleOpacity();
+            }));
 
         // 文字大小's − ＋ box: each size it applies is written there and then — stepped, entered, or
         // the one a hold ends on — the same as the realtime bar's panel. The preview follows every
@@ -176,12 +198,14 @@ public partial class RealtimePage : UserControl
         BorderFixedRadio.Checked += BorderMode_Changed;
 
         SyncScrimOpacity();
+        SyncDockHandleOpacity();
         SyncFixedFontSize();
         RenderColours();
         RenderPauseHint();
 
         RealtimeSessionController.Instance.StateChanged += OnSessionStateChanged;
         RealtimeSessionController.Instance.LanguagesChanged += OnSessionLanguagesChanged;
+        RealtimeSessionController.Instance.ProviderChanged += OnSessionProviderChanged;
         RealtimeSessionController.Instance.AppearanceChanged += OnSessionAppearanceChanged;
 
         // Not just the stepper: the start button has to begin unavailable too, because 原文語言
@@ -289,8 +313,8 @@ public partial class RealtimePage : UserControl
         var target   = TgtLangBox.SelectedValue;
         var provider = ProviderBox.SelectedValue;
 
-        // The same list the running capsule's source menu offers — see RealtimeLanguageMenuItems.
-        LocalizationService.BindLocalizedItems(SrcLangBox, RealtimeLanguageMenuItems.SourceLanguages.ToList());
+        // The same list the running capsule's translation panel offers — see RealtimeTranslationPanelItems.
+        LocalizationService.BindLocalizedItems(SrcLangBox, RealtimeTranslationPanelItems.SourceLanguages.ToList());
         LocalizationService.BindLocalizedItems(TgtLangBox,  LanguageData.TargetLanguages);
         // Also where a change to which services are offered lands, on the way back from the settings
         // page. A running session has this box locked, and keeps its own choice in the list anyway.
@@ -314,9 +338,13 @@ public partial class RealtimePage : UserControl
         ApplyCaptureMode();
         if (_windowsLoaded) LoadWindows();
         SyncScrimOpacity();
+        SyncDockHandleOpacity();
         SyncFixedFontSize();
         RenderColours();
         RenderPauseHint();
+        ProfilesCard.Reload();
+        FramingCard.Reload();
+        SyncFramingTarget();
         RenderState();
     }
 
@@ -347,7 +375,10 @@ public partial class RealtimePage : UserControl
     {
         RealtimeSessionController.Instance.StateChanged -= OnSessionStateChanged;
         RealtimeSessionController.Instance.LanguagesChanged -= OnSessionLanguagesChanged;
+        RealtimeSessionController.Instance.ProviderChanged -= OnSessionProviderChanged;
         RealtimeSessionController.Instance.AppearanceChanged -= OnSessionAppearanceChanged;
+        ProfilesCard.Teardown();
+        FramingCard.Teardown();
     }
 
     /// <summary>
@@ -445,10 +476,13 @@ public partial class RealtimePage : UserControl
         WindowPickerPanel.Visibility = window ? Visibility.Visible : Visibility.Collapsed;
         ScreenPanel.Visibility = window ? Visibility.Collapsed : Visibility.Visible;
 
-        if (!window || _windowsLoaded) return;
+        if (window && !_windowsLoaded)
+        {
+            _windowsLoaded = true;
+            LoadWindows();
+        }
 
-        _windowsLoaded = true;
-        LoadWindows();
+        SyncFramingTarget();
     }
 
     private void RefreshWindowsBtn_Click(object sender, RoutedEventArgs e) => LoadWindows();
@@ -497,6 +531,7 @@ public partial class RealtimePage : UserControl
         _restoringSource = false;
 
         RenderWindowChoice(items.Count);
+        SyncFramingTarget();
     }
 
     private void WindowBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -513,6 +548,7 @@ public partial class RealtimePage : UserControl
         }
 
         RenderWindowChoice((WindowBox.ItemsSource as IReadOnlyList<WindowItem>)?.Count ?? 0);
+        SyncFramingTarget();
     }
 
     /// <summary>
@@ -588,15 +624,7 @@ public partial class RealtimePage : UserControl
     }
 
     /// <summary>The same wording the screen picker uses, so the two name a monitor identically.</summary>
-    private static string ScreenLabel(Screen screen)
-    {
-        var screens = Screen.AllScreens;
-        var index = Array.FindIndex(screens, candidate => candidate.DeviceName == screen.DeviceName);
-
-        return LocalizationService.Format(
-            screen.Primary ? "S.Realtime.ScreenItemPrimary" : "S.Realtime.ScreenItem",
-            index + 1, screen.Bounds.Width, screen.Bounds.Height);
-    }
+    private static string ScreenLabel(Screen screen) => RealtimeFramingDisplay.ScreenLabel(screen);
 
     private void LoadScreens()
     {
@@ -638,9 +666,48 @@ public partial class RealtimePage : UserControl
     /// </remarks>
     private void ScreenBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        SyncFramingTarget();
         if (_restoringSource || ScreenBox.SelectedValue is not string deviceName) return;
 
         SaveTranslationPreference(settings => settings.Realtime.CaptureScreenDeviceName = deviceName);
+    }
+
+    /// <summary>
+    /// Tells the 翻譯區域預設 card which screen or window 步驟 1／2 has chosen, so its upper half lists
+    /// that target's presets — described as a session started now would describe it.
+    /// </summary>
+    /// <remarks>
+    /// A window is read afresh: its size and executable decide which presets are its, and both can
+    /// have changed since the list was built. Null while 視窗擷取 has no window, or it has gone.
+    /// </remarks>
+    private void SyncFramingTarget()
+    {
+        // Fires during InitializeComponent, before the card exists.
+        if (FramingCard is null || WindowPickerPanel is null) return;
+
+        FramingCard.SetTarget(FramingTarget());
+    }
+
+    private RealtimeFramingStore.Target? FramingTarget()
+    {
+        if (!WindowMode)
+        {
+            return ScreenBox.SelectedItem is ScreenItem screen
+                ? new RealtimeFramingStore.Target(RealtimeCaptureMode.Screen, screen.Bounds, screen.DeviceName)
+                : null;
+        }
+
+        if (WindowBox.SelectedItem is not WindowItem item || ScreenOf(item.Hwnd) is not { } on) return null;
+
+        var described = CaptureWindowList.Of(item.Hwnd);
+        return new RealtimeFramingStore.Target(
+            RealtimeCaptureMode.Window,
+            on.Bounds,
+            on.DeviceName,
+            described?.ProcessName ?? item.ProcessName,
+            described?.Title ?? item.Display,
+            CaptureWindowList.CaptureBounds(item.Hwnd),
+            CaptureWindowList.ExecutablePathOf(item.Hwnd));
     }
 
     private string? CurrentScreenDeviceName(IReadOnlyList<ScreenItem> items)
@@ -789,6 +856,7 @@ public partial class RealtimePage : UserControl
     {
         ShowAppearanceModes(SettingsService.Instance.Current.Realtime);
         SyncScrimOpacity();
+        SyncDockHandleOpacity();
         SyncFixedFontSize();
         RenderColours();
     }
@@ -970,6 +1038,38 @@ public partial class RealtimePage : UserControl
     private int CurrentScrimOpacity =>
         RealtimeSubtitleColors.ClampOpacity((int)Math.Round(ScrimOpacitySlider.Value));
 
+    /// <summary>
+    /// 箭頭按鈕不透明度, as 底色不透明度 above: the number on every step, the settings file at the end
+    /// of a drag or at once otherwise. A handle on the screen follows every step, stored or not;
+    /// putting the stored value back on the slider tells it too — see <see cref="SyncDockHandleOpacity"/>.
+    /// </summary>
+    private void DockHandleOpacitySlider_ValueChanged(
+        object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_syncingDockHandleOpacity) return;
+        SettingsService.Instance.NotifyRealtimeDockHandleOpacity(CurrentDockHandleOpacity);
+
+        if (_draggingDockHandleOpacity) RenderColours();
+        else PersistDockHandleOpacity();
+    }
+
+    /// <summary>Puts the stored handle opacity on its slider without that reading as the user setting it.</summary>
+    private void SyncDockHandleOpacity()
+    {
+        _syncingDockHandleOpacity = true;
+        DockHandleOpacitySlider.Value = SettingsService.Instance.Current.Realtime.DockHandleOpacity;
+        _syncingDockHandleOpacity = false;
+        SettingsService.Instance.NotifyRealtimeDockHandleOpacity(CurrentDockHandleOpacity);
+    }
+
+    private void PersistDockHandleOpacity() =>
+        Persist(s => s.Realtime.DockHandleOpacity = CurrentDockHandleOpacity);
+
+    /// <summary>What the handle opacity slider is showing — ahead of what is stored mid-drag.</summary>
+    private int CurrentDockHandleOpacity => Math.Clamp(
+        (int)Math.Round(DockHandleOpacitySlider.Value),
+        RealtimeSettings.MinDockHandleOpacity, RealtimeSettings.MaxDockHandleOpacity);
+
     /// <summary>Puts the stored size in 文字大小's box.</summary>
     private void SyncFixedFontSize() =>
         FixedFontSizeStepper.Value = SettingsService.Instance.Current.Realtime.FixedFontSize;
@@ -997,6 +1097,7 @@ public partial class RealtimePage : UserControl
         var scrim = RealtimeSubtitleColors.Scrim(realtime.ScrimColor, opacity);
 
         ScrimOpacityValue.Text = $"{opacity}%";
+        DockHandleOpacityValue.Text = $"{CurrentDockHandleOpacity}%";
 
         var fixedFontMode = realtime.FontSizeMode == RealtimeFontSizeMode.Fixed;
         PreviewText.FontSize = fixedFontMode ? realtime.FixedFontSize : PreviewAutoFontSize;
@@ -1075,7 +1176,8 @@ public partial class RealtimePage : UserControl
         if (ColourPopup.OpenOn is { } open && (!open.IsEnabled || open.Visibility != Visibility.Visible))
             ColourPopup.IsOpen = false;
 
-        ResetAppearanceBtn.IsEnabled = !realtime.HasDefaultAppearance(opacity);
+        ResetAppearanceBtn.IsEnabled = !realtime.HasDefaultAppearance(
+            opacity, shownDockHandleOpacity: CurrentDockHandleOpacity);
     }
 
     /// <summary>
@@ -1111,6 +1213,19 @@ public partial class RealtimePage : UserControl
             TgtLangBox.SelectedValue = LanguageData.GetValidTargetCode(realtime.TargetLanguage);
         });
 
+    /// <summary>
+    /// The running capsule changed the service: the picker follows, as it does for the pair. The list
+    /// is bound again around the new choice, so a hidden service the session has just left goes out
+    /// of it the way it would have had the user picked away from it here.
+    /// </summary>
+    private void OnSessionProviderChanged(object? sender, EventArgs e) =>
+        Dispatcher.BeginInvoke(() =>
+        {
+            ProviderBox.SelectedValue = SettingsService.Instance.Current.Realtime.Provider;
+            BindPickers();
+            RenderProviderHint();
+        });
+
     private void RenderState()
     {
         bool active = RealtimeSessionController.Instance.IsActive;
@@ -1124,7 +1239,6 @@ public partial class RealtimePage : UserControl
         TgtLangBox.IsEnabled = !active;
         ProviderBox.IsEnabled = !active;
         ScreenBox.IsEnabled = !active;
-
         // Nothing can start without a source language, so the button says so by being unavailable
         // rather than by refusing after the fact, and the field keeps its prompt until answered.
         var hasSource = SrcLangBox.SelectedValue is string;
@@ -1139,7 +1253,7 @@ public partial class RealtimePage : UserControl
 
         if (!active && !capturable)
         {
-            SetStatus(LocalizationService.Get("S.Realtime.RealtimeUnsupported"), isError: true);
+            SetStatus(LocalizationService.Get(WgcCapability.UnsupportedMessageKey), isError: true);
             return;
         }
 

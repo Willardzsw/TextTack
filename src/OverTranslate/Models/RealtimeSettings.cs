@@ -204,51 +204,187 @@ public class RealtimeSettings
     public const int MaxBlockCount = 3;
 
     /// <summary>
-    /// What a newly drawn block is set to read, and which way its text runs: whatever the user last
-    /// chose on a block, restored for the next one and for the next sitting.
+    /// The mode a newly drawn block is set to, by id, and which way its text runs: whatever the user
+    /// last chose on a block, restored for the next one and for the next sitting.
     /// </summary>
     /// <remarks>
-    /// <para>The pair the edit layer's two trays set. They are remembered for the same reason
-    /// <see cref="GuidanceExpanded"/> is, and stored the same way — the last tray pressed wins,
-    /// written on the press rather than at the end of a session — but they are worth more, because
-    /// the framing itself is not kept: every sitting begins by drawing the blocks again, and without
-    /// this every one of them begins on the same two answers however many times the user has
-    /// corrected them.</para>
+    /// <para>The pair the edit layer sets. They are stored the way <see cref="CompareDisplay"/> is —
+    /// the last choice wins, written on the press rather than at the end of a session — and they are
+    /// worth keeping because the framing itself is not kept: every sitting begins by drawing the
+    /// blocks again, and without this every
+    /// one of them begins on the same two answers however many times the user has corrected
+    /// them.</para>
     ///
-    /// <para>The defaults stay what the draw site used to hard-code, so a settings file written
-    /// before these existed reads as the behaviour it had. 字幕 because nearly every block is one,
-    /// and the other mode's fraction is the first fallback either way — a panel left on 字幕 costs
-    /// one extra inference rather than a block that reads nothing. 橫排 because all but a handful of
-    /// blocks are, and a vertical block left on it reads as a stack of one-character lines, which is
-    /// visibly wrong rather than quietly wrong.</para>
+    /// <para>標準 for the mode: the block works out, group by group, which way its text reads — see
+    /// <see cref="Services.Realtime.RealtimeAutoLayout"/> — and the other modes are there for the
+    /// screen it gets wrong. An id that names no mode any more, a custom mode deleted since, is read
+    /// as 標準 — see <see cref="NewBlockProfileOrStandard"/>. 橫排 for the direction, because all but
+    /// a handful of blocks are, and a vertical block left on it reads as a stack of one-character
+    /// lines, which is visibly wrong rather than quietly wrong. The direction is not part of a mode:
+    /// either can be read with any mode.</para>
     ///
-    /// <para>Deliberately not on the settings page, like <see cref="GuidanceExpanded"/>: this is a
-    /// state the two trays set by being used, not a preference anyone would go looking for.</para>
+    /// <para>Written under a name of its own, not the <c>BlockMode</c> every file up to 2.12.0 holds.
+    /// That key was 字幕 in nearly all of them only because 字幕 was the default and the one
+    /// alternative, so reading it would leave everyone who never touched the tray on a mode they did
+    /// not choose. An old file's answer is not read; what is chosen from here on is kept.</para>
+    ///
+    /// <para>Deliberately not on the settings page, like <see cref="CompareDisplay"/>: this is a
+    /// state the edit layer sets by being used, not a preference anyone would go looking for.</para>
     /// </remarks>
-    public Services.Realtime.RealtimeBlockMode BlockMode { get; set; } =
-        Services.Realtime.RealtimeBlockMode.Subtitle;
+    public string NewBlockProfile { get; set; } = RealtimePresets.StandardId;
 
-    /// <inheritdoc cref="BlockMode"/>
+    /// <inheritdoc cref="NewBlockProfile"/>
     public Services.Realtime.RealtimeTextOrientation TextOrientation { get; set; } =
         Services.Realtime.RealtimeTextOrientation.Horizontal;
 
+    /// <summary>The most custom modes the list keeps.</summary>
+    public const int MaxCustomProfiles = 10;
+
+    /// <summary>The most framings the list keeps — a few per screen and window the user has framed.</summary>
+    /// <remarks>
+    /// One target may hold several: a game's subtitle strip and its dialogue box are two framings of
+    /// one screen, and a reader who switches between them should not have to draw either again. The
+    /// cap is over the whole list rather than per target, because it is the page's list that has to
+    /// stay readable. Reaching it does not take an entry away: 儲存框選 refuses the new one and says
+    /// why, so a named or selected preset is never dropped to make room.
+    /// </remarks>
+    public const int MaxFramingPresets = 20;
+
     /// <summary>
-    /// Whether the per-block framing guidance on the edit layer is unfolded. Expanded on a first run,
-    /// because the guidance is what stops a badly framed block.
+    /// The framings kept for next time, newest first — see <see cref="RealtimeFramingPreset"/>.
     /// </summary>
     /// <remarks>
-    /// One value for the whole feature rather than one per block: a user who has read the guidance has
-    /// read it, and folding it away on every block of every sitting to say so is the same instruction
-    /// being dismissed over and over. Whichever block's chevron is pressed last writes here, and the
-    /// next edit layer opens every block that way. Deliberately not shown on the settings page — it is
-    /// a state the control sets by being used, not a preference anyone would go looking for.
-    ///
-    /// The one value in this group that is not a choice the user came to make. It moves with them
-    /// anyway: it is read and written by 即時翻譯 and nothing else, and a settings file where the rule
-    /// is "which feature owns it" stays sortable, while one where the rule is "which feature owns it,
-    /// except the states" needs the exception explained every time.
+    /// Several per target, one of them selected — the one a session on that target opens on. Read in
+    /// one piece, then one entry at a time if the piece will not read, as <see cref="Profiles"/> is;
+    /// then tidied by <see cref="CleanFramingPresets"/>. Changed through
+    /// <c>SettingsService.UpdateRealtimeFramingPresets</c>.
     /// </remarks>
-    public bool GuidanceExpanded { get; set; } = true;
+    public List<RealtimeFramingPreset> FramingPresets { get; set; } = [];
+
+    /// <summary>
+    /// The targets the user chose 不套用 for in the framing bar's list — each a
+    /// <see cref="RealtimeFramingPreset.TargetKey"/> — which open empty whatever is kept for them.
+    /// </summary>
+    /// <remarks>
+    /// Beside the presets rather than written as all of a target's presets unselected, so the one
+    /// that was selected keeps its mark; a deleted selection reads as 不套用 too. Ended for a target by picking or saving one of its
+    /// presets; a key whose presets have all been deleted does no harm, as there is nothing to apply.
+    /// Most recent first, and no more than <see cref="MaxFramingSkipped"/>.
+    /// </remarks>
+    public List<string> FramingSkippedTargets { get; set; } = [];
+
+    /// <summary>The most targets <see cref="FramingSkippedTargets"/> remembers.</summary>
+    public const int MaxFramingSkipped = 50;
+
+    /// <summary>
+    /// <see cref="FramingSkippedTargets"/> as the file can hold them: no blank or repeated key, the
+    /// most recent <see cref="MaxFramingSkipped"/>.
+    /// </summary>
+    public static List<string> CleanFramingSkipped(IEnumerable<string?>? keys) =>
+        [.. (keys ?? []).Where(key => !string.IsNullOrWhiteSpace(key)).Select(key => key!)
+            .Distinct(StringComparer.Ordinal).Take(MaxFramingSkipped)];
+
+    /// <summary>
+    /// The user's own modes, in the order they were made. The presets are not here: they are built
+    /// in — see <see cref="RealtimePresets"/>.
+    /// </summary>
+    /// <remarks>
+    /// Read in one piece, then one entry at a time if the piece will not read, so one damaged entry
+    /// costs only itself; then tidied by <see cref="CleanProfiles"/>. Changed through
+    /// <c>SettingsService.UpdateRealtimeProfiles</c>, which tells a running session.
+    /// </remarks>
+    public List<RealtimeProfile> Profiles { get; set; } = [];
+
+    /// <summary><see cref="NewBlockProfile"/> if it still names a mode, otherwise 標準.</summary>
+    public string NewBlockProfileOrStandard() => KnownProfileId(NewBlockProfile);
+
+    /// <summary>The id itself if it names a preset or one of <see cref="Profiles"/>, otherwise 標準's.</summary>
+    public string KnownProfileId(string? id) =>
+        RealtimePresets.IsPreset(id) || Profiles.Any(profile => profile.Id == id) ? id! : RealtimePresets.StandardId;
+
+    /// <summary>The mode a block on this id reads with — 標準 for one that names no mode.</summary>
+    public Services.Realtime.ResolvedProfile ResolveProfile(string? id) =>
+        Services.Realtime.ResolvedProfile.Resolve(id, Profiles);
+
+    /// <summary>
+    /// Replaces the custom modes with <paramref name="profiles"/>: copies of them, so the caller may
+    /// go on editing what it passed, tidied as a file's list is (see <see cref="CleanProfiles"/>).
+    /// </summary>
+    /// <remarks>
+    /// A mode deleted while it was the one new blocks start on takes that with it: they start on
+    /// 標準, and the file says so rather than naming a mode that is gone.
+    /// </remarks>
+    /// <returns>Whether anything changed.</returns>
+    internal bool SetProfiles(IEnumerable<RealtimeProfile> profiles)
+    {
+        var stored = CleanProfiles(profiles.Select(profile => profile?.Clone()));
+        var newBlock = RealtimePresets.IsPreset(NewBlockProfile) || stored.Any(profile => profile.Id == NewBlockProfile)
+            ? NewBlockProfile
+            : RealtimePresets.StandardId;
+
+        if (newBlock == NewBlockProfile &&
+            System.Text.Json.JsonSerializer.Serialize(stored) == System.Text.Json.JsonSerializer.Serialize(Profiles))
+            return false;
+
+        Profiles = stored;
+        NewBlockProfile = newBlock;
+        return true;
+    }
+
+    /// <summary>
+    /// The custom modes as the list can hold them: none missing an id or claiming a preset's, no id
+    /// twice (the first kept), every entry with a name and a preset to follow, and no more than
+    /// <see cref="MaxCustomProfiles"/>.
+    /// </summary>
+    /// <remarks>
+    /// Values are not touched: one out of range or unknown is held to its range, or follows the
+    /// preset, as the mode is resolved — see <see cref="RealtimeProfile.Filled"/> — and the file
+    /// keeps what was written, so a later version with a wider range reads it as meant.
+    /// </remarks>
+    public static List<RealtimeProfile> CleanProfiles(IEnumerable<RealtimeProfile?>? profiles)
+    {
+        var clean = new List<RealtimeProfile>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var profile in profiles ?? [])
+        {
+            if (profile is null || string.IsNullOrWhiteSpace(profile.Id) ||
+                RealtimePresets.IsPreset(profile.Id) || !seen.Add(profile.Id)) continue;
+            profile.Name ??= "";
+            if (!RealtimePresets.IsPreset(profile.BasedOn)) profile.BasedOn = RealtimePresets.StandardId;
+            clean.Add(profile);
+            if (clean.Count == MaxCustomProfiles) break;
+        }
+        return clean;
+    }
+
+    /// <summary>
+    /// Replaces the kept framings with <paramref name="presets"/>: copies of them, so the caller may
+    /// go on editing what it passed, tidied as a file's list is (see <see cref="CleanFramingPresets"/>).
+    /// </summary>
+    /// <returns>Whether anything changed.</returns>
+    /// <param name="skipped">The targets chosen 不套用 for, or null to leave them as they are.</param>
+    internal bool SetFramingPresets(IEnumerable<RealtimeFramingPreset> presets, IEnumerable<string>? skipped = null)
+    {
+        var stored = CleanFramingPresets(presets.Select(preset => preset?.Clone()));
+        var keys = skipped is null ? FramingSkippedTargets : CleanFramingSkipped(skipped);
+
+        if (System.Text.Json.JsonSerializer.Serialize(stored) ==
+            System.Text.Json.JsonSerializer.Serialize(FramingPresets) &&
+            keys.SequenceEqual(FramingSkippedTargets ?? []))
+            return false;
+
+        FramingPresets = stored;
+        FramingSkippedTargets = keys;
+        return true;
+    }
+
+    /// <summary>
+    /// The framings as the list can hold them — newest first, several per target, each with at least
+    /// one block, no more than <see cref="MaxBlockCount"/> and a number of its own, and at most one of
+    /// a target's selected — see <see cref="RealtimeFramingPreset.Clean"/>.
+    /// </summary>
+    public static List<RealtimeFramingPreset> CleanFramingPresets(IEnumerable<RealtimeFramingPreset?>? presets) =>
+        RealtimeFramingPreset.Clean(presets, MaxBlockCount, MaxFramingPresets);
 
     /// <summary>
     /// Whether 對照顯示 is on: the source is left showing and each translation is drawn in a copy of
@@ -256,9 +392,9 @@ public class RealtimeSettings
     /// </summary>
     /// <remarks>
     /// Off by default, because covering the source is what this feature is for — the reader who wants
-    /// to compare the two is the one who goes looking for the switch. Kept between sittings for the
-    /// reason <see cref="GuidanceExpanded"/> is, and written the same way: on the press, from the
-    /// floating bar that owns the button, because it is a way of watching rather than a fact about
+    /// to compare the two is the one who goes looking for the switch. Kept between sittings, and
+    /// written on the press, from the floating bar that owns the button, because it is a way of
+    /// watching rather than a fact about
     /// one picture. Deliberately not on the page — it is switched while looking at the screen, often
     /// mid-session, and the bar is the one control on screen then.
     ///
@@ -268,12 +404,58 @@ public class RealtimeSettings
     public bool CompareDisplay { get; set; } = false;
 
     /// <summary>
-    /// Whether the floating bar's running capsule is collapsed to its status dot, expand button and
-    /// ✕. Kept between sittings like <see cref="CompareDisplay"/> and for the same reason: someone
-    /// who folds it away over a game wants it folded the next time too, and it is written on the
-    /// press from the bar that owns the button.
+    /// Whether the floating bar's running capsule is docked to the right edge of its screen (#459).
+    /// Kept between sittings like <see cref="CompareDisplay"/> and for the same reason: someone who
+    /// docks it away over a game wants it docked the next time too, and it is written on the press
+    /// from the bar that owns the button.
     /// </summary>
-    public bool ControlBarCollapsed { get; set; } = false;
+    /// <remarks>
+    /// Replaces the collapsed capsule of #319, whose key is not read: docking took its button and
+    /// its place on the bar, and a collapsed bar is not a docked one.
+    ///
+    /// Whether it was tucked away is not kept: a docked bar starts opened out — see
+    /// Layout.RealtimeBarDock.ToSettings. Files from before that still carry ControlBarDockOpen; it is
+    /// not read.
+    /// </remarks>
+    public bool ControlBarDocked { get; set; } = false;
+
+    /// <summary>
+    /// Smallest and largest <see cref="DockHandleOpacity"/>, in percent. The floor is what keeps the
+    /// handle findable: under half, over a bright or busy picture, it all but disappears, and a
+    /// handle nobody can see is a bar nobody can get back.
+    /// </summary>
+    public const int MinDockHandleOpacity = 50;
+
+    /// <inheritdoc cref="MinDockHandleOpacity"/>
+    public const int MaxDockHandleOpacity = 100;
+
+    /// <inheritdoc cref="DockHandleOpacity"/>
+    public const int DefaultDockHandleOpacity = 100;
+
+    /// <summary>
+    /// How opaque the docked bar's handle is drawn while the bar is tucked away and the pointer is
+    /// not on it, 50–100 percent. Under the pointer, while pressed and while the bar is open it is
+    /// always fully opaque — see Layout.RealtimeBarDock.HandleOpacity.
+    /// </summary>
+    /// <remarks>
+    /// One value for every mode, kept with the rest of 顯示外觀 and set from both of its places.
+    /// Clamped as it is set, so a hand-edited file — or any other way in — cannot make the handle
+    /// fainter than the slider could.
+    /// </remarks>
+    public int DockHandleOpacity
+    {
+        get => _dockHandleOpacity;
+        set => _dockHandleOpacity = Math.Clamp(value, MinDockHandleOpacity, MaxDockHandleOpacity);
+    }
+
+    private int _dockHandleOpacity = DefaultDockHandleOpacity;
+
+    /// <summary>
+    /// Docked, the handle's height along the edge: DIP from the top of the work area to its centre.
+    /// Null until the bar has been docked, when it docks at the height it floats at. Pulled back
+    /// inside the screen when read, should the screen have got shorter since.
+    /// </summary>
+    public double? ControlBarDockTop { get; set; }
 
     /// <summary>
     /// Whether the band behind a subtitle is replaced by a repair of the picture underneath: the
@@ -330,6 +512,7 @@ public class RealtimeSettings
         BorderColor = defaults.BorderColor;
         FontSizeMode = defaults.FontSizeMode;
         FixedFontSize = defaults.FixedFontSize;
+        DockHandleOpacity = defaults.DockHandleOpacity;
     }
 
     /// <summary>
@@ -342,11 +525,13 @@ public class RealtimeSettings
     /// is deliberately ahead of what is stored, and a button that comes back to life a beat late
     /// reads as having missed the drag.
     /// </remarks>
-    public bool HasDefaultAppearance(int? shownOpacity = null, int? shownFixedFontSize = null)
+    public bool HasDefaultAppearance(
+        int? shownOpacity = null, int? shownFixedFontSize = null, int? shownDockHandleOpacity = null)
     {
         var defaults = new RealtimeSettings();
 
         return SampleSourceTextColor == defaults.SampleSourceTextColor
+            && (shownDockHandleOpacity ?? DockHandleOpacity) == defaults.DockHandleOpacity
             && FontSizeMode == defaults.FontSizeMode
             && (shownFixedFontSize ?? FixedFontSize) == defaults.FixedFontSize
             && NaturalBackgroundEnabled == defaults.NaturalBackgroundEnabled

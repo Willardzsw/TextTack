@@ -48,7 +48,8 @@ internal static class OcrTextBlockGrouper
         IReadOnlyList<OcrTextBlock> blocks,
         GroupingProfile profile,
         List<NextLineDecision>? decisions,
-        GroupingTrace? trace)
+        GroupingTrace? trace,
+        PanelEdges? edges = null)
     {
         AssertLayoutGeometryFilled(blocks);
         trace?.RegisterBlocks(blocks);
@@ -63,18 +64,7 @@ internal static class OcrTextBlockGrouper
             return blocks.ToList();
         }
 
-        // The readings printed above the writing, out before anything measures a leading against
-        // them: one sits in the gap between two lines of a paragraph, which is where
-        // NothingLiesBetween looks. After the same-line merge, so that the several readings of one
-        // line the detector framed separately are judged as the one box it hands on.
-        var sameLineMerged = HorizontalRubyLines.Drop(
-            MergeSameLineFragments(blocks, decisions, trace, profile));
-        var sorted = sameLineMerged
-            .OrderBy(block => block.LayoutBounds.Y)
-            .ThenBy(block => block.LayoutBounds.X)
-            .ToList();
-
-        trace?.OrderLines(sorted);
+        var sorted = LinesInReadingOrder(blocks, profile, decisions, trace, edges);
 
         var groups = new List<List<OcrTextBlock>>();
         foreach (var block in sorted)
@@ -89,6 +79,53 @@ internal static class OcrTextBlockGrouper
         trace?.RegisterGroups(groups);
 
         return groups.Select(BuildGroup).ToList();
+    }
+
+    /// <summary>
+    /// The block's lines as the grouper reads them, each one its own group: pieces on one row joined,
+    /// top to bottom. For 即時翻譯 blocks set to read line by line (ported from upstream).
+    /// </summary>
+    internal static List<OcrTextBlock> GroupLines(
+        IReadOnlyList<OcrTextBlock> blocks,
+        GroupingProfile profile,
+        List<NextLineDecision>? decisions = null,
+        GroupingTrace? trace = null,
+        PanelEdges? edges = null)
+    {
+        AssertLayoutGeometryFilled(blocks);
+        trace?.RegisterBlocks(blocks);
+        var lines = blocks.Count <= 1 ? Alone(blocks, trace) : LinesInReadingOrder(blocks, profile, decisions, trace, edges);
+        trace?.RegisterGroups(lines.Select(line => (IReadOnlyList<OcrTextBlock>)[line]).ToList());
+        return lines;
+    }
+
+    // A block of one line or none: nothing to join, and the line as the detector framed it.
+    private static List<OcrTextBlock> Alone(IReadOnlyList<OcrTextBlock> blocks, GroupingTrace? trace)
+    {
+        foreach (var block in blocks)
+            trace?.RegisterLine(block, [block]);
+        trace?.OrderLines(blocks);
+        return blocks.ToList();
+    }
+
+    // The block's lines, pieces on one row joined, top to bottom and then left to right.
+    private static List<OcrTextBlock> LinesInReadingOrder(
+        IReadOnlyList<OcrTextBlock> blocks, GroupingProfile profile,
+        List<NextLineDecision>? decisions, GroupingTrace? trace, PanelEdges? edges)
+    {
+        // The readings printed above the writing, out before anything measures a leading against
+        // them: one sits in the gap between two lines of a paragraph, which is where
+        // NothingLiesBetween looks. After the same-line merge, so that the several readings of one
+        // line the detector framed separately are judged as the one box it hands on.
+        var sameLineMerged = HorizontalRubyLines.Drop(
+            MergeSameLineFragments(blocks, decisions, trace, profile, edges));
+        var sorted = sameLineMerged
+            .OrderBy(block => block.LayoutBounds.Y)
+            .ThenBy(block => block.LayoutBounds.X)
+            .ToList();
+
+        trace?.OrderLines(sorted);
+        return sorted;
     }
 
     /// <summary>
@@ -185,13 +222,13 @@ internal static class OcrTextBlockGrouper
 
     private static List<OcrTextBlock> MergeSameLineFragments(
         IReadOnlyList<OcrTextBlock> blocks, List<NextLineDecision>? decisions, GroupingTrace? trace,
-        GroupingProfile profile)
+        GroupingProfile profile, PanelEdges? edges)
     {
         var rows = BuildVisualRows(blocks);
         var gaps = rows.SelectMany(AdjacentGaps).ToList();
         var threshold = SameLineGapThreshold.Estimate(gaps);
 
-        return rows.SelectMany(row => SplitRowIntoLines(row, threshold.Value, decisions, trace, blocks, profile, rows)).ToList();
+        return rows.SelectMany(row => SplitRowIntoLines(row, threshold.Value, decisions, trace, blocks, profile, rows, edges)).ToList();
     }
 
     /// <summary>
@@ -290,7 +327,8 @@ internal static class OcrTextBlockGrouper
     /// </summary>
     private static IEnumerable<OcrTextBlock> SplitRowIntoLines(
         List<OcrTextBlock> row, double threshold, List<NextLineDecision>? decisions, GroupingTrace? trace,
-        IReadOnlyList<OcrTextBlock> blocks, GroupingProfile profile, IReadOnlyList<List<OcrTextBlock>> rows)
+        IReadOnlyList<OcrTextBlock> blocks, GroupingProfile profile, IReadOnlyList<List<OcrTextBlock>> rows,
+        PanelEdges? edges)
     {
         var lines = new List<OcrTextBlock>();
         var line = row[0];
@@ -311,6 +349,10 @@ internal static class OcrTextBlockGrouper
                 profile.TakesProseEvidence &&
                 HasParagraphRowEvidence(row, i, rows, threshold))
                 (joined, rule) = (true, "paragraph row evidence");
+            // Last, over every way of joining: whatever the spacing says, two boxes with a panel's
+            // frame between them belong to two panels. Only 即時翻譯 passes edges; null elsewhere.
+            if (joined && edges is not null && edges.Between(row[i - 1], row[i]))
+                (joined, rule) = (false, "panel edge");
             decisions?.Add(SameLineDecision(row[i - 1], row[i], joined, rule, trace));
 
             if (joined)

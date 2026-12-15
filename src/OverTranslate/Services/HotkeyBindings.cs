@@ -241,6 +241,41 @@ public static class HotkeyBindings
     /// <summary>
     /// Every shortcut, in priority order, each marked with whether it is live and what took it.
     /// </summary>
+    /// <summary>What the settings page shows for <paramref name="action"/>'s shortcut.</summary>
+    private static string DisplayFor(AppSettings settings, HotkeyAction action) => action switch
+    {
+        HotkeyAction.Capture => settings.HotkeyDisplay,
+        HotkeyAction.TranslationWindow => settings.TranslationWindowHotkeyDisplay,
+        HotkeyAction.RealtimePause => settings.RealtimePauseHotkeyDisplay,
+        HotkeyAction.QuickLookup => settings.QuickLookupHotkeyDisplay,
+        HotkeyAction.QuickTranslate => settings.QuickTranslateHotkeyDisplay,
+        HotkeyAction.Pin => settings.PinClipboardHotkeyDisplay,
+        HotkeyAction.StickyNote => settings.StickyNoteHotkeyDisplay,
+        HotkeyAction.StickyNoteNew => settings.StickyNoteNewHotkeyDisplay,
+        HotkeyAction.QuickAppend => settings.QuickAppendHotkeyDisplay,
+        _ => "",
+    };
+
+    /// <summary>
+    /// The keys to draw one at a time for a shortcut — Ctrl, Alt, S — or none when it is not active.
+    /// Ported from upstream with realtime translation, for the floating bar's labels.
+    /// </summary>
+    /// <remarks>
+    /// Split on the "+" only for the keyboard and the key sequences, whose display is built from key
+    /// names joined that way. A mouse button is one thing to press and its name is prose, so it
+    /// stays whole.
+    /// </remarks>
+    public static IReadOnlyList<string> KeysFor(AppSettings settings, HotkeyAction action)
+    {
+        var binding = Resolve(settings).Single(b => b.Action == action);
+        var display = DisplayFor(settings, action)?.Trim() ?? "";
+        if (!binding.IsActive || display.Length == 0) return [];
+
+        return binding.Trigger.Kind == ShortcutInputKind.Keyboard || binding.Trigger.IsKeySequence
+            ? display.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            : [display];
+    }
+
     public static IReadOnlyList<HotkeyBinding> Resolve(AppSettings settings)
     {
         // Declaration order IS the priority order; nothing else encodes it.
